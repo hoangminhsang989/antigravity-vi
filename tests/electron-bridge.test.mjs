@@ -411,6 +411,7 @@ test('SidebarQuota mounts directly before settings-button and triggers refresh a
         }
       ]
     }),
+    capabilities: () => ({ plan: 'Pro', planId: 'pro' }),
     openManagementTab: (tab) => { openedTab = tab; },
     refreshLiveQuota: async () => { refreshCount++; },
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
@@ -429,6 +430,14 @@ test('SidebarQuota mounts directly before settings-button and triggers refresh a
   };
   const row0 = findByTestId(tree, 'agy-sidebar-quota-row-0');
   assert.ok(row0, 'SidebarQuota row-0 must render');
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (pred(node)) out.push(node);
+    for (const c of (node.children || [])) findAll(c, pred, out);
+    return out;
+  };
+  const fills = findAll(row0, (n) => n.props?.className === 'pt-sb-quota-fill');
+  assert.deepEqual(fills.map((f) => f.props['data-sb-tone']), ['ok', 'warning']);
   row0.props.onClick();
   assert.equal(openedTab, 'quota');
   const refreshBtn = findByTestId(tree, 'agy-sidebar-quota-refresh');
