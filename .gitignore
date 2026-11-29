@@ -5,3 +5,9 @@
 *.bak
 .DS_Store
 Thumbs.db
+node_modules/
+plugin_data/
+native-components/
+relaunch-*.json
+update-*.json
+settings.json

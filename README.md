@@ -1,29 +1,38 @@
 # antigravity-vi
 
-Công cụ **Việt hóa giao diện** và **hiển thị Quota / Context Ring / Tốc độ & Chi phí phiên** trực tiếp trên ứng dụng **Antigravity Desktop** (Windows), giữ nguyên kiến trúc patch `app.asar` gọn nhẹ (không cần cổng debug CDP hay sidecar chạy nền).
+<!-- plugin-badges:start -->
+![Version](https://img.shields.io/badge/version-2.16.11-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+<!-- plugin-badges:end -->
 
-## Tính năng chính
+Bộ **Việt hóa giao diện & nâng cấp toàn diện Antigravity Desktop** bằng cách tích hợp đầy đủ toàn bộ dữ liệu và tính năng từ [`agy-powertools`](https://github.com/nhattuan612/agy-powertools) trực tiếp vào tiến trình Electron của Antigravity thông qua cơ chế patch `app.asar` gọn nhẹ — **không cần `--remote-debugging-port=0`, không cần sidecar chạy cổng riêng**.
 
-- **Việt hóa giao diện chuẩn ngữ cảnh (VI / EN):**
-  - Từ điển mở rộng với **2.240+ mục dịch**, **110+ placeholder** và **155 mẫu câu động** (tích hợp từ `agy-powertools`), hỗ trợ đầy đủ định dạng thời lượng tiếng Việt (`ngày`, `giờ`, `phút`, `giây`).
-  - **Lọc ngữ cảnh thông minh:** bảo vệ nội dung hội thoại, khối mã nguồn, trình soạn thảo Monaco/CodeMirror, Diff, Terminal và tên dự án khỏi bị dịch nhầm; phân biệt nhãn chỉ dịch trong menu hoặc nút bấm (`menuOnlyLabels` / `controlOnlyLabels`) và tự dọn DOM đã ngắt kết nối tránh rò rỉ bộ nhớ.
-  - Nút chuyển nhanh ngôn ngữ **`🌐 VI`** / **`🌐 EN`** ở góc dưới bên phải hoặc phím tắt **`Ctrl+Shift+L`**.
-- **Panel Quota & Telemetry phiên (`📊 Quota & Phiên`):**
-  - Hiển thị ngay phía trên nút **Cài đặt** trong thanh bên:
-    - Hạn mức còn lại theo nhóm **Gemini** (`Tuần`, `5h`) và **Claude & GPT** (`Tuần`, `5h`) kèm thời gian reset tiếng Việt (`4ng 5g`, `4g 28p`).
-    - **Vòng tròn Context (Context Ring SVG)** hiển thị token đang dùng / context window (`%` đổi màu cảnh báo ở mức `80%` và `95%`).
-    - **Thống kê phiên trực tiếp:** tỷ lệ **Cache Hit (%)**, tốc độ sinh token (**`tok/s`** lọc bỏ burst xả buffer cuối luồng), **chi phí API tham chiếu ước tính (`~$`)** và số request; rê chuột để xem thêm **Peak `tok/s`**, **TTFT trung bình**, **Model time** và số lần nén context (**compactions**).
-  - Cơ chế **cache metadata theo `stepCount:lastModifiedTime`** trong tiến trình chính giúp tránh gọi lại `GetCascadeTrajectoryGeneratorMetadata` khi cuộc trò chuyện không đổi, giảm tải tối đa trên các hội thoại dài.
-- **Bố cục gọn (Compact Layout):**
-  - Nút **`⊟`** ngay trên tiêu đề panel cho phép bật/tắt chế độ thu gọn giãn dòng (`line-height: 1.4`) và khoảng cách khối chat giống `agy-powertools`.
-- **Tự động giữ patch sau khi Antigravity cập nhật:**
-  - Task `AntigravityViAutoPatch` kiểm tra mỗi 10 phút và tự động patch lại `app.asar` ngay khi Antigravity đóng.
-  - Nút tắt Desktop **Việt hóa Antigravity** (`patch-now.cmd` + `vi-antigravity.ico`) giúp đóng, patch lại và mở lại Antigravity chỉ bằng 1 cú đúp chuột.
+## Điểm nổi bật & tính năng đã tích hợp
+
+1. **Việt hóa mặc định & đa ngôn ngữ (`lib/locales/*.mjs` + `vi-extras.json`):**
+   - Mặc định mở bằng **Tiếng Việt (`vi`)**, hỗ trợ chuyển đổi trực tiếp **10 ngôn ngữ** (`vi`, `en`, `zh-CN`, `zh-TW`, `fr`, `ja`, `ko`, `de`, `es`, `ru`) ngay trong Cài đặt hoặc nút chuyển nhanh.
+   - Bản dịch theo ngữ cảnh (Sidebar, Cài đặt, Swarm Board, thanh lệnh `/`, hộp thoại, tooltip) và bảo vệ nội dung hội thoại, code editor, terminal, diff khỏi bị dịch nhầm.
+2. **Telemetry & Context trực tiếp trên ô nhập liệu:**
+   - **Vòng tròn Context (Context Ring SVG)** hiển thị chính xác mức sử dụng token, ngưỡng cảnh báo và số lần nén context.
+   - **Tỷ lệ Cache Hit (%)**, **tốc độ sinh token (`tok/s`)**, **TTFT**, **chi phí API tham chiếu** và **Hạn mức Quota (5h / Tuần)** ngay trên thanh tiêu đề & Composer (kèm **Quota Halo** và **WebGL Border Beam**).
+3. **Bảng điều khiển Powertools 53 tuần & Phiên làm việc:**
+   - Thống kê sử dụng 53 tuần (gồm cả Antigravity Desktop & Antigravity CLI SQLite), phát hiện bất thường cache, bảng request/lỗi chi tiết, **giá API trực tiếp (standard / promo)** và biểu đồ phân bổ theo model.
+4. **Quy trình trò chuyện nâng cao:**
+   - **Tách nhánh (Fork)** và **chỉnh sửa tin nhắn tại chỗ (In-place Message Edit)** ngay trên dòng chat.
+   - **Tiến độ tác vụ (`task.md`) & Subagents** hiển thị tổng quan kèm telemetry từng subagent.
+   - **Tìm kiếm toàn văn lịch sử hội thoại** (prompt, trả lời, code block, lệnh shell).
+   - **Menu chuột phải cho tệp**, **kéo thả thư mục vào thanh bên** mở nhanh project, **kéo thả tệp dung lượng lớn (>20 MB)** thành tham chiếu `@mention`, **tô màu bong bóng tin nhắn**, **dán lệnh SSH** và **chọn font hệ thống**.
+   - **Thanh bên thông báo luồng đang chạy**, gom nhóm phiên đang chạy và đếm badge chưa đọc.
+5. **Quản lý Đa tài khoản & Non-TUN App Proxy:**
+   - Chuyển đổi nhiều tài khoản an toàn qua **OS Credential Vault** (Windows Credential Manager), xem trước quota 5h/tuần từng tài khoản và tự động gợi ý chuyển khi cạn hạn mức.
+   - Cấu hình **HTTP / HTTPS / SOCKS5 / SOCKS5h Proxy** riêng cho Antigravity và Language Server, tự áp dụng ngay từ lúc khởi động `app.asar` hoặc khởi chạy lại không cần cờ debug.
+6. **Tự động giữ patch sau cập nhật Antigravity:**
+   - Desktop shortcut **Việt hóa Antigravity** (`patch-now.cmd` + `vi-antigravity.ico`) và task `AntigravityViAutoPatch` giữ nguyên sau mỗi lần cập nhật ứng dụng.
 
 ## Yêu cầu
 
 - Windows 10 / 11
-- [Node.js](https://nodejs.org/) (đã có `node` trong `PATH`)
+- [Node.js](https://nodejs.org/) (`>= 22.13`) trong `PATH`
 - Antigravity Desktop cài tại `%LOCALAPPDATA%\Programs\antigravity`
 
 ## Cài đặt nhanh
@@ -39,25 +48,23 @@ Tuỳ chọn khi chạy `install.ps1`:
 - `-SkipShortcut`: không tạo shortcut ngoài Desktop.
 - `-SkipTasks`: không đăng ký Windows Task Scheduler.
 
-Nếu chỉ muốn chạy patch ngay thủ công, mở tệp `patch-now.cmd` (hoặc bấm đúp shortcut **Việt hóa Antigravity** ngoài Desktop).
-
-## Kiểm tra trạng thái & gỡ cài đặt
+## Kiểm tra, gỡ patch & chạy test
 
 ```powershell
-# Kiểm tra app.asar đã được patch chưa
+# Kiểm tra trạng thái patch của app.asar
 node .\patch-antigravity.mjs --check
+
+# Đóng Antigravity, patch lại bản mới nhất (V11) và mở lại
+.\patch-now.cmd
 
 # Khôi phục app.asar gốc từ app.asar.orig
 node .\unpatch-antigravity.mjs
+
+# Chạy toàn bộ bộ test
+node --test tests/*.test.mjs
 ```
 
-## Cấu trúc thư mục
+## Bản quyền & Ghi nhận
 
-- `patch-antigravity.mjs`: đọc/vá `dist/main.js` và `dist/preload.js` trong `app.asar`, tự sao lưu `app.asar.orig`, xử lý RPC Quota/Context/Tốc độ/Chi phí kèm cache.
-- `unpatch-antigravity.mjs`: khôi phục `app.asar` gốc từ `app.asar.orig`.
-- `vi-inject.js`: script tiêm vào renderer xử lý Việt hóa DOM lọc ngữ cảnh, nút `VI/EN`, bố cục gọn `⊟`, panel Quota, Context Ring, Cache Hit, tốc độ và chi phí.
-- `vi-dict.json`: từ điển Việt hóa (`exact`, `placeholders`, `patterns`).
-- `patch-now.cmd`: đóng `Antigravity.exe`, chạy patch và mở lại ứng dụng.
-- `auto-patch.ps1`: script kiểm tra định kỳ để tự patch lại sau khi Antigravity cập nhật.
-- `install.ps1`: thiết lập Task Scheduler và tạo nút tắt **Việt hóa Antigravity** ngoài Desktop.
-- `vi-antigravity.ico`: biểu tượng riêng cho nút tắt Desktop.
+- Toàn bộ các module lõi của Powertools (`lib/`, `ui/`, `scripts/`, `assets/`, `locales/`, `tests/`, `docs/`) được tích hợp và đồng bộ từ [`agy-powertools`](https://github.com/nhattuan612/agy-powertools) (phát triển trên nền tảng `WhiteBr1ck/agy-powertools`), phát hành theo [Giấy phép MIT](LICENSE).
+- Cầu nối Electron Main/Preload (`lib/electron-bridge.mjs`, `patch-antigravity.mjs`) giúp chạy toàn bộ bộ tính năng mà không cần mở `--remote-debugging-port=0` hay sidecar riêng.
