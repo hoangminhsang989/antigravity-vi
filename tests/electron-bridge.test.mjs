@@ -118,7 +118,7 @@ test('buildElectronHostAdapter discovers hub and swarm frames, injects bundles, 
       connect: adapter.connect,
       discover: adapter.discover,
       defaultLanguage: 'vi',
-      projectOverride: { name: 'Antigravity VI (Powertools)', githubUrl: 'https://github.com/hoangminhsang989/antigravity-vi', subscriptionUrl: '' },
+      projectOverride: { name: 'hmstoolantigravity-vi', brandName: 'hmstoolantigravity-vi', githubUrl: 'https://github.com/hoangminhsang989/antigravity-vi', subscriptionUrl: '' },
       readOnlyUpdates: true,
       extraCustomI18n: loadViExtras(),
       sourcePrelude: 'globalThis.__agyPowertoolsHost = () => {};'
@@ -130,6 +130,7 @@ test('buildElectronHostAdapter discovers hub and swarm frames, injects bundles, 
       assert.ok(executedMain.some((code) => code.includes('globalThis.__agyPowertoolsHost')));
       assert.ok(executedMain.some((code) => code.includes('"language":"vi"')));
       assert.ok(executedMain.some((code) => code.includes('hoangminhsang989/antigravity-vi')));
+      assert.ok(executedMain.some((code) => code.includes('"brandName":"hmstoolantigravity-vi"')));
       assert.ok(executedSwarm.some((code) => code.includes('plugin:\\/\\/swarm--swarm_board-')));
 
       // Direct IPC roundtrip without Runtime.evaluate

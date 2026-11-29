@@ -15,7 +15,7 @@ Bộ **Việt hóa giao diện & nâng cấp toàn diện Antigravity Desktop** 
 2. **Telemetry & Context trực tiếp trên ô nhập liệu:**
    - **Vòng tròn Context (Context Ring SVG)** hiển thị chính xác mức sử dụng token, ngưỡng cảnh báo và số lần nén context.
    - **Tỷ lệ Cache Hit (%)**, **tốc độ sinh token (`tok/s`)**, **TTFT**, **chi phí API tham chiếu** và **Hạn mức Quota (5h / Tuần)** ngay trên thanh tiêu đề & Composer (kèm **Quota Halo** và **WebGL Border Beam**).
-3. **Bảng điều khiển Powertools 53 tuần & Phiên làm việc:**
+3. **Bảng điều khiển hmstoolantigravity-vi 53 tuần & Phiên làm việc:**
    - Thống kê sử dụng 53 tuần (gồm cả Antigravity Desktop & Antigravity CLI SQLite), phát hiện bất thường cache, bảng request/lỗi chi tiết, **giá API trực tiếp (standard / promo)** và biểu đồ phân bổ theo model.
 4. **Quy trình trò chuyện nâng cao:**
    - **Tách nhánh (Fork)** và **chỉnh sửa tin nhắn tại chỗ (In-place Message Edit)** ngay trên dòng chat.
