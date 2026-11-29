@@ -14,11 +14,13 @@ import { validateRelaunchJob } from '../scripts/relaunch-worker.mjs';
 test('settings store defaults to vi when defaultLanguage is specified and preserves explicit changes', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-vi-settings-'));
   try {
-    const store = createSettingsStore(dir, { defaultLanguage: 'vi' });
+    const store = createSettingsStore(dir, { defaultLanguage: 'vi', defaultOverrides: { sidebarQuota: true } });
     assert.equal(store.get().language, 'vi');
+    assert.equal(store.get().sidebarQuota, true);
     assert.equal(store.set({ language: 'en' }).language, 'en');
     assert.equal(store.get().language, 'en');
     assert.equal(store.reset().language, 'vi');
+    assert.equal(store.reset().sidebarQuota, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -250,4 +252,187 @@ test('MAIN_SNIPPET and PRELOAD_SNIPPET syntax and synchronous startup proxy pars
       rmSync(fakeHome, { recursive: true, force: true });
     }
   });
+});
+
+test('SidebarQuota mounts directly before settings-button and triggers refresh and tab navigation', async () => {
+  const { readFileSync: readUtf8 } = await import('node:fs');
+  const viPack = (await import('../lib/locales/vi.mjs')).default;
+  const insertLog = [];
+  const mountedRoots = [];
+  const makeNode = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      style: {},
+      children: [],
+      parentElement: null,
+      isConnected: true,
+      nextSibling: null,
+      append(...items) {
+        for (const it of items) {
+          if (typeof it === 'object' && it) {
+            it.parentElement = node;
+            node.children.push(it);
+          }
+        }
+      },
+      insertBefore(newNode, refNode) {
+        newNode.parentElement = node;
+        const idx = refNode ? node.children.indexOf(refNode) : -1;
+        if (idx >= 0) node.children.splice(idx, 0, newNode);
+        else node.children.push(newNode);
+        for (let i = 0; i < node.children.length; i++) {
+          node.children[i].nextSibling = node.children[i + 1] || null;
+        }
+        insertLog.push({ rootKind: newNode.dataset?.agyPowertoolsRoot, before: refNode?.dataset?.testid || null });
+      },
+      remove() {
+        node.isConnected = false;
+      },
+      toggleAttribute() {},
+      removeAttribute() {},
+      querySelector: () => null,
+      closest: () => null
+    };
+    return node;
+  };
+
+  const sidebarWrap = makeNode('div');
+  const settingsBtn = makeNode('button');
+  settingsBtn.dataset.testid = 'settings-button';
+  sidebarWrap.append(settingsBtn);
+
+  let fakeReqSeq = 0;
+  let openedTab = '';
+  let refreshCount = 0;
+  const listeners = new Set();
+  const ctx = vm.createContext({
+    document: {
+      nodeType: 9,
+      readyState: 'complete',
+      head: makeNode('head'),
+      body: makeNode('body'),
+      documentElement: makeNode('html'),
+      createElement: (t) => makeNode(t),
+      createTreeWalker: () => ({ nextNode: () => null }),
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector: (sel) => (sel === '[data-testid="settings-button"]' ? settingsBtn : null),
+      querySelectorAll: () => []
+    },
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    AbortController: globalThis.AbortController,
+    location: { origin: 'https://127.0.0.1:65425', pathname: '/', href: 'https://127.0.0.1:65425/' },
+    navigator: { userAgent: 'Antigravity/2.36.0' },
+    React: {
+      Fragment: 'Fragment',
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+      useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+      useEffect: () => {},
+      useRef: (v) => ({ current: v }),
+      useId: () => 'id-1',
+      useSyncExternalStore: () => 0
+    },
+    ReactDOM: {
+      createRoot(mount) {
+        return {
+          render(tree) { mountedRoots.push({ kind: mount.dataset.agyPowertoolsRoot, tree }); },
+          unmount() {}
+        };
+      }
+    },
+    createFileRoute: () => () => ({}),
+    HC: ({ children }) => children,
+    IC: ({ children }) => children,
+    JC: ({ children }) => children,
+    dq: ({ name }) => ({ type: 'icon', name }),
+    Sy: ({ children }) => children,
+    __agyDefaultSettings: { enabled: true, language: 'vi', sidebarQuota: true },
+    __agyInitialSettings: { enabled: true, language: 'vi', sidebarQuota: true, multiAccount: false },
+    __agyLocalePack: viPack,
+    __agyCustomI18n: [],
+    __agyNativeBindings: { B: {}, dq: ({ name }) => ({ type: 'icon', name }), HC: 'HC', IC: 'IC', JC: 'JC', Sy: 'Sy', names: { menu: 'menu' } },
+    __agyNativeAdapter: {
+      wrap: (el) => el,
+      fiber: () => null,
+      providers: () => [],
+      service: () => null,
+      authService: () => ({
+        async refreshUserStatus() { refreshCount++; }
+      }),
+      capabilities: () => ({ email: 'a@b.com', plan: 'Pro', models: [] }),
+      store: () => ({ getState: () => ({ userStatus: {} }) }),
+      subscribeStore: () => () => {},
+      installPage: () => true,
+      setEnabled() {},
+      setStageUpdates() {},
+      setEfficientIO() {},
+      setContextLimit() {},
+      setSidebarProjectLimit() {},
+      ensureRequestHook() {},
+      dispose() {}
+    },
+    __agyPowertoolsHost(raw) {
+      const req = JSON.parse(raw);
+      fakeReqSeq++;
+      queueMicrotask(() => ctx.__agyPowertoolsReceive?.(req.id, req.method === 'state' ? null : {}));
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {}
+  });
+  ctx.globalThis = ctx;
+
+  vm.runInContext(readUtf8(new URL('../lib/native-i18n.js', import.meta.url)), ctx);
+  vm.runInContext(readUtf8(new URL('../lib/native-panels.js', import.meta.url)), ctx);
+  vm.runInContext(readUtf8(new URL('../lib/native-ui.js', import.meta.url)), ctx);
+
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(insertLog.some((x) => x.rootKind === 'sidebar-quota' && x.before === 'settings-button'));
+  assert.equal(sidebarWrap.children[0].dataset.agyPowertoolsRoot, 'sidebar-quota');
+  assert.equal(sidebarWrap.children[1].dataset.testid, 'settings-button');
+
+  // Verify SidebarQuota component renders groups, clicks through to quota tab, and refreshes live quota
+  const envMock = {
+    t: (s) => ctx.__agyI18n.t(s, 'vi'),
+    options: () => ({ enabled: true, language: 'vi', sidebarQuota: true }),
+    account: () => ({
+      groups: [
+        {
+          displayName: 'Gemini',
+          buckets: [
+            { bucketId: 'gemini-5h', window: '5h', remainingFraction: 1, resetTimeMs: Date.now() + 3600000 },
+            { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.23, resetTimeMs: Date.now() + 86400000 }
+          ]
+        }
+      ]
+    }),
+    openManagementTab: (tab) => { openedTab = tab; },
+    refreshLiveQuota: async () => { refreshCount++; },
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    revision: () => 0
+  };
+  const panels = ctx.__agyPanels(envMock);
+  const tree = panels.SidebarQuota();
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props?.['data-testid'] === id) return node;
+    for (const c of (node.children || [])) {
+      const hit = findByTestId(c, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const row0 = findByTestId(tree, 'agy-sidebar-quota-row-0');
+  assert.ok(row0, 'SidebarQuota row-0 must render');
+  row0.props.onClick();
+  assert.equal(openedTab, 'quota');
+  const refreshBtn = findByTestId(tree, 'agy-sidebar-quota-refresh');
+  await refreshBtn.props.onClick({ stopPropagation() {} });
+  assert.ok(refreshCount >= 1);
+  assert.ok(fakeReqSeq >= 0);
 });
