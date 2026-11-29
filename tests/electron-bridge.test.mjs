@@ -10,6 +10,7 @@ import { startNativeIntegration } from '../lib/native-host.mjs';
 import { buildElectronHostAdapter, loadViExtras } from '../lib/electron-bridge.mjs';
 import { scheduleRelaunchWithDebugPort } from '../lib/launcher.mjs';
 import { validateRelaunchJob } from '../scripts/relaunch-worker.mjs';
+import { formatCompactCountdown, formatResetCountdown } from '../lib/account-helpers.mjs';
 
 test('settings store defaults to vi when defaultLanguage is specified and preserves explicit changes', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-vi-settings-'));
@@ -445,4 +446,14 @@ test('SidebarQuota mounts directly before settings-button and triggers refresh a
   await refreshBtn.props.onClick({ stopPropagation() {} });
   assert.ok(refreshCount >= 1);
   assert.ok(fakeReqSeq >= 0);
+
+  // Verify Vietnamese & unknown reset countdowns never produce "undefined"
+  ctx.__agyAccounts = { formatCompactCountdown, formatResetCountdown };
+  const viReset = formatResetCountdown(Date.now() + 3_900_000, Date.now(), 'vi');
+  assert.ok(viReset.startsWith('Đặt lại sau '), `expected vi prefix, got: ${viReset}`);
+  assert.ok(!viReset.includes('undefined'), `unexpected undefined in viReset: ${viReset}`);
+  const fallbackReset = formatResetCountdown(Date.now() + 3_900_000, Date.now(), 'xx');
+  assert.ok(!fallbackReset.includes('undefined'), `unexpected undefined in fallbackReset: ${fallbackReset}`);
+  const serializedQuota = JSON.stringify(panels.SidebarQuota());
+  assert.ok(!serializedQuota.includes('undefined'), `SidebarQuota must not render undefined: ${serializedQuota}`);
 });
