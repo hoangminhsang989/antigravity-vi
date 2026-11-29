@@ -14,7 +14,7 @@ const ASAR_PATH = path.join(ANTIGRAVITY_DIR, 'resources', 'app.asar');
 const ORIG_PATH = path.join(ANTIGRAVITY_DIR, 'resources', 'app.asar.orig');
 const VERSION_PATH = path.join(ANTIGRAVITY_DIR, 'version');
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url)).replace(/\\/g, '/');
-const PATCH_MARKER = '/* AGY_VI_PATCH_V9 */';
+const PATCH_MARKER = '/* AGY_VI_PATCH_V10 */';
 
 const MAIN_SNIPPET = `
 ${PATCH_MARKER}
@@ -22,6 +22,10 @@ try {
   const _viFs = require('fs');
   const _viHttps = require('https');
   const _viBase = ${JSON.stringify(BASE_DIR)};
+  const _viCtxCache = new Map();
+  let _viModelMapCache = null;
+  let _viModelMapFetchedAt = 0;
+
   electron_1.ipcMain.on('agy-vi:get-bundle', (event) => {
     try {
       const code = _viFs.readFileSync(_viBase + '/vi-inject.js', 'utf8');
@@ -81,6 +85,30 @@ try {
       }
     });
   }
+  async function _viGetModelMap() {
+    const now = Date.now();
+    if (_viModelMapCache && now - _viModelMapFetchedAt < 300000) return _viModelMapCache;
+    const res = await _viQueryLs('/exa.language_server_pb.LanguageServerService/GetCommandModelConfigs');
+    const map = new Map();
+    const walk = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj)) { for (const x of obj) walk(x); return; }
+      const modelId = obj.modelOrAlias?.model || obj.modelOrAlias?.alias || obj.model;
+      const label = obj.label || obj.displayName || obj.display_name;
+      if (typeof modelId === 'string' && modelId && typeof label === 'string' && label) {
+        map.set(modelId, label);
+      }
+      for (const k of Object.keys(obj)) {
+        if (obj[k] && typeof obj[k] === 'object') walk(obj[k]);
+      }
+    };
+    if (res) {
+      walk(res);
+      _viModelMapCache = map;
+      _viModelMapFetchedAt = now;
+    }
+    return _viModelMapCache || map;
+  }
   electron_1.ipcMain.handle('agy-vi:fetch-quota-direct', async () => {
     try {
       // 1. RetrieveUserQuotaSummary
@@ -122,6 +150,81 @@ try {
     if (typeof ts === 'object') return Number(ts.seconds || 0) * 1000;
     return 0;
   }
+  function _viParseDurationMs(d) {
+    if (d == null) return null;
+    if (typeof d === 'number') return Number.isFinite(d) && d >= 0 ? d : null;
+    if (typeof d === 'string') {
+      const s = d.trim();
+      let m = s.match(/^(-?\\d+(?:\\.\\d+)?)s$/i);
+      if (m) return Math.max(0, Math.round(Number(m[1]) * 1000));
+      m = s.match(/^(-?\\d+(?:\\.\\d+)?)ms$/i);
+      if (m) return Math.max(0, Math.round(Number(m[1])));
+      return null;
+    }
+    if (typeof d === 'object') {
+      const sec = Number(d.seconds || 0);
+      const nanos = Number(d.nanos || 0);
+      if (!Number.isFinite(sec) && !Number.isFinite(nanos)) return null;
+      return Math.max(0, Math.round(sec * 1000 + nanos / 1e6));
+    }
+    return null;
+  }
+  const _VI_RATES = [
+    { model: 'gemini-4-carbon', input: 2, cache: 0.1, output: 10, until: '2026-12-01', next: { input: 4, cache: 0.2, output: 20 } },
+    { model: 'gemini-4-argon', input: 2, cache: 0.1, output: 10, until: '2026-12-01', next: { input: 4, cache: 0.2, output: 20 } },
+    { model: 'gemini-4-neon', input: 3, cache: 0.15, output: 15 },
+    { model: 'gemini-4-hydrogen', input: 1.5, cache: 0.075, output: 7.5 },
+    { model: 'claude-opus-5-5', input: 4, cache: 0.2, output: 20 },
+    { model: 'claude-sonnet-5-5', input: 2, cache: 0.1, output: 10 },
+    { model: 'claude-opus-4-6', input: 5, cache: 0.5, output: 25 },
+    { model: 'claude-sonnet-4-6', input: 3, cache: 0.3, output: 15 },
+  ];
+  function _viPricingKey(label) {
+    const raw = String(label || '').trim();
+    if (!raw) return '';
+    if (/orchestrator/i.test(raw)) {
+      if (/hydrogen/i.test(raw)) return 'gemini-4-hydrogen';
+      if (/neon/i.test(raw)) return 'gemini-4-neon';
+      if (/argon/i.test(raw)) return 'gemini-4-argon';
+      if (/carbon/i.test(raw)) return 'gemini-4-carbon';
+      return 'gemini-4-carbon';
+    }
+    return raw.toLowerCase().replace(/\\([^)]*\\)/g, '').trim().replace(/\\s+/g, '-').replace(/(claude-(?:opus|sonnet|haiku)-\\d+)\\.(\\d+)/, '$1-$2');
+  }
+  function _viEstimateCost(modelLabel, inTok, cacheTok, outTok) {
+    const key = _viPricingKey(modelLabel);
+    if (!key) return null;
+    const rate = _VI_RATES.find((r) => key === r.model || key.startsWith(r.model + '-'));
+    if (!rate) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const active = (rate.until && rate.next && today >= rate.until) ? rate.next : rate;
+    return (inTok * active.input + cacheTok * active.cache + outTok * active.output) / 1e6;
+  }
+  function _viIsBufferedTailFlush(outTok, streamingMs, durationMs) {
+    return Boolean(durationMs > 0 && streamingMs != null && streamingMs < 1500 && (streamingMs / durationMs) < 0.06 && outTok >= 500);
+  }
+  function _viResolveSpeed(outTok, ttftMs, streamingMs) {
+    const dur = ttftMs != null && streamingMs != null ? ttftMs + streamingMs : null;
+    const tail = _viIsBufferedTailFlush(outTok, streamingMs, dur);
+    const streamed = Boolean(streamingMs != null && streamingMs >= 500 && outTok >= 20 && !tail);
+    const tpsDur = streamed ? streamingMs : dur;
+    const tps = tpsDur != null && tpsDur > 0 ? Number((outTok * 1000 / tpsDur).toFixed(1)) : null;
+    const wholeTps = dur != null && dur > 0 ? Number((outTok * 1000 / dur).toFixed(1)) : null;
+    return { dur, tpsDur, tps, wholeTps, isStreamed: streamed };
+  }
+  function _viRobustPeakTps(rows) {
+    if (!rows.length) return null;
+    const sustained = rows.filter((r) => r.streamingMs != null && r.streamingMs >= 3000 && r.outTok >= 100 && r.isStreamed);
+    const pool = sustained.length ? sustained : rows;
+    const maxOf = (arr) => arr.reduce((m, x) => (x.tps > m ? x.tps : m), -Infinity);
+    if (pool.length < 5) { const p = maxOf(pool); return Number.isFinite(p) ? p : null; }
+    const sorted = pool.map((r) => r.tps).sort((a, b) => a - b);
+    const q = (p) => { const pos = (sorted.length - 1) * p; const lo = Math.floor(pos), hi = Math.ceil(pos); return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo); };
+    const q1 = q(0.25), q3 = q(0.75), fence = Math.max(q3 + 1.5 * (q3 - q1), q3 * 1.25);
+    const acc = pool.filter((r) => r.tps <= fence || (r.wholeTps != null && r.wholeTps >= r.tps * 0.5));
+    const p = acc.length ? maxOf(acc) : sorted[sorted.length - 1];
+    return Number.isFinite(p) ? p : null;
+  }
   electron_1.ipcMain.handle('agy-vi:fetch-context-direct', async (_ev, hint) => {
     try {
       const all = await _viQueryLs(
@@ -160,35 +263,118 @@ try {
         targetId = entries[0][0];
       }
 
-      const meta = await _viQueryLs(
-        '/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata',
-        JSON.stringify({ cascadeId: targetId })
-      );
+      const summaryObj = summaries[targetId] || {};
+      const stepCount = summaryObj.stepCount || summaryObj.step_count || 0;
+      const lastModMs = _viParseTs(summaryObj.lastModifiedTime || summaryObj.last_modified_time);
+      const hintModelLabel = (hint?.modelLabel || '').trim();
+      const stamp = stepCount + ':' + lastModMs + ':' + hintModelLabel;
+      const cached = _viCtxCache.get(targetId);
+      if (cached && cached.stamp === stamp && !hint?.force) {
+        return cached.result;
+      }
+
+      const [meta, modelMap] = await Promise.all([
+        _viQueryLs(
+          '/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata',
+          JSON.stringify({ cascadeId: targetId })
+        ),
+        _viGetModelMap(),
+      ]);
       const list = meta?.generatorMetadata || meta?.generator_metadata || [];
       let latestUsage = null;
       let latestModel = '';
-      for (let i = list.length - 1; i >= 0; i--) {
+      let latestMaxTokens = 0;
+      let totalIn = 0, totalCache = 0, totalOut = 0, totalThink = 0;
+      let requestCount = 0, totalCostUsd = 0, hasPriced = false;
+      let sumSpeedOut = 0, sumSpeedDur = 0, ttftSum = 0, ttftCount = 0, modelTimeMs = 0;
+      let latestTps = null, compactions = 0, prevContextUsed = 0;
+      const speedRows = [];
+
+      for (let i = 0; i < list.length; i++) {
         const cm = list[i]?.chatModel || list[i]?.chat_model;
+        if (!cm) continue;
         const u = cm?.usage;
-        if (u && (u.inputTokens || u.input_tokens || u.cacheReadTokens || u.cache_read_tokens || u.outputTokens || u.output_tokens)) {
+        const rawM = u?.responseModel || u?.response_model || cm.model || u?.model || '';
+        const resolvedLabel = modelMap.get(rawM) || hintModelLabel || rawM;
+        const inTok = Number(u?.inputTokens || u?.input_tokens || 0);
+        const cacheTok = Number(u?.cacheReadTokens || u?.cache_read_tokens || 0);
+        const cacheWriteTok = Number(u?.cacheWriteTokens || u?.cache_write_tokens || 0);
+        const outTok = Number(u?.outputTokens || u?.output_tokens || 0);
+        const thinkTok = Number(u?.thinkingOutputTokens || u?.thinking_output_tokens || 0);
+        const hasTok = inTok + cacheTok + outTok > 0;
+        if (hasTok) {
+          requestCount++;
+          totalIn += inTok;
+          totalCache += cacheTok;
+          totalOut += outTok;
+          totalThink += thinkTok;
+          const used = inTok + cacheTok + cacheWriteTok;
+          if (prevContextUsed > 0 && used > 0 && used < prevContextUsed * 0.72 && prevContextUsed - used > 30000) {
+            compactions++;
+          }
+          if (used > 0) prevContextUsed = used;
+          const reqCost = _viEstimateCost(resolvedLabel, inTok, cacheTok, outTok);
+          if (reqCost != null) { totalCostUsd += reqCost; hasPriced = true; }
           latestUsage = u;
-          latestModel = u.responseModel || u.response_model || cm.model || u.model || '';
-          break;
+          latestModel = resolvedLabel || rawM;
+          const cwMeta = cm?.chatStartMetadata?.contextWindowMetadata || cm?.chat_start_metadata?.context_window_metadata;
+          const cwMax = Number(cwMeta?.maxTokens || cwMeta?.max_tokens || 0);
+          if (cwMax > 0) latestMaxTokens = cwMax;
+        }
+        const ttftMs = _viParseDurationMs(cm?.timeToFirstToken ?? cm?.time_to_first_token);
+        const streamingMs = _viParseDurationMs(cm?.streamingDuration ?? cm?.streaming_duration);
+        if (outTok > 0 && streamingMs != null && streamingMs > 0) {
+          const sp = _viResolveSpeed(outTok, ttftMs, streamingMs);
+          if (sp.dur != null) modelTimeMs += sp.dur;
+          if (ttftMs != null) { ttftSum += ttftMs; ttftCount++; }
+          if (sp.tpsDur > 0 && sp.tps != null) {
+            sumSpeedOut += outTok;
+            sumSpeedDur += sp.tpsDur;
+            latestTps = sp.tps;
+            speedRows.push({ outTok, streamingMs, isStreamed: sp.isStreamed, tps: sp.tps, wholeTps: sp.wholeTps });
+          }
         }
       }
-      const summaryObj = summaries[targetId] || {};
+
+      const avgTps = sumSpeedDur > 0 ? Number((sumSpeedOut * 1000 / sumSpeedDur).toFixed(1)) : null;
+      const peakTps = _viRobustPeakTps(speedRows);
+      const avgTtftMs = ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null;
+      const totalAllIn = totalIn + totalCache;
+      const sessionCacheHit = totalAllIn > 0 ? Number((totalCache / totalAllIn * 100).toFixed(1)) : null;
+      const latestIn = Number(latestUsage?.inputTokens || latestUsage?.input_tokens || 0);
+      const latestCache = Number(latestUsage?.cacheReadTokens || latestUsage?.cache_read_tokens || 0);
+      const latestAllIn = latestIn + latestCache;
+      const latestCacheHit = latestAllIn > 0 ? Number((latestCache / latestAllIn * 100).toFixed(1)) : null;
+
       const result = {
         cascadeId: targetId,
         title: summaryObj.summary || '',
-        stepCount: summaryObj.stepCount || summaryObj.step_count || 0,
-        model: latestModel,
-        inputTokens: Number(latestUsage?.inputTokens || latestUsage?.input_tokens || 0),
-        cacheReadTokens: Number(latestUsage?.cacheReadTokens || latestUsage?.cache_read_tokens || 0),
+        stepCount,
+        model: latestModel || hintModelLabel,
+        maxTokensFromServer: latestMaxTokens || 0,
+        inputTokens: latestIn,
+        cacheReadTokens: latestCache,
         cacheWriteTokens: Number(latestUsage?.cacheWriteTokens || latestUsage?.cache_write_tokens || 0),
         outputTokens: Number(latestUsage?.outputTokens || latestUsage?.output_tokens || 0),
         thinkingOutputTokens: Number(latestUsage?.thinkingOutputTokens || latestUsage?.thinking_output_tokens || 0),
+        latestCacheHit,
+        sessionCacheHit,
+        requestCount,
+        totalTokensSession: totalAllIn + totalOut,
+        totalOutputTokens: totalOut,
+        totalThinkingTokens: totalThink,
+        avgTps,
+        latestTps,
+        peakTps,
+        avgTtftMs,
+        modelTimeMs: modelTimeMs || null,
+        costUsd: hasPriced ? Number(totalCostUsd.toFixed(4)) : null,
+        compactions,
         matchedBy: (hintId && summaries[hintId]) ? 'id' : (targetId && hintTitles.length > 0 ? 'title_or_recent' : 'recent'),
       };
+      _viCtxCache.delete(targetId);
+      _viCtxCache.set(targetId, { stamp, result });
+      if (_viCtxCache.size > 16) _viCtxCache.delete(_viCtxCache.keys().next().value);
       try {
         _viFs.writeFileSync(_viBase + '/context-debug.json', JSON.stringify({ result, hint, sampleUsage: latestUsage }, null, 2), 'utf8');
       } catch {}

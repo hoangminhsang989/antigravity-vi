@@ -1,17 +1,21 @@
 # antigravity-vi
 
-Công cụ **Việt hóa giao diện** và **hiển thị Quota / Context phiên** trực tiếp trên ứng dụng **Antigravity Desktop** (Windows).
+Công cụ **Việt hóa giao diện** và **hiển thị Quota / Context Ring / Tốc độ & Chi phí phiên** trực tiếp trên ứng dụng **Antigravity Desktop** (Windows), giữ nguyên kiến trúc patch `app.asar` gọn nhẹ (không cần cổng debug CDP hay sidecar chạy nền).
 
 ## Tính năng chính
 
-- **Việt hóa giao diện (VI / EN):**
-  - Dịch tự động giao diện theo từ điển và mẫu câu trong `vi-dict.json` (`exact`, `placeholders`, `patterns`), bỏ qua các vùng nhập liệu / mã nguồn (`code`, `pre`, `textarea`, `.monaco-editor`, `.xterm`, ...).
+- **Việt hóa giao diện chuẩn ngữ cảnh (VI / EN):**
+  - Từ điển mở rộng với **2.240+ mục dịch**, **110+ placeholder** và **155 mẫu câu động** (tích hợp từ `agy-powertools`), hỗ trợ đầy đủ định dạng thời lượng tiếng Việt (`ngày`, `giờ`, `phút`, `giây`).
+  - **Lọc ngữ cảnh thông minh:** bảo vệ nội dung hội thoại, khối mã nguồn, trình soạn thảo Monaco/CodeMirror, Diff, Terminal và tên dự án khỏi bị dịch nhầm; phân biệt nhãn chỉ dịch trong menu hoặc nút bấm (`menuOnlyLabels` / `controlOnlyLabels`) và tự dọn DOM đã ngắt kết nối tránh rò rỉ bộ nhớ.
   - Nút chuyển nhanh ngôn ngữ **`🌐 VI`** / **`🌐 EN`** ở góc dưới bên phải hoặc phím tắt **`Ctrl+Shift+L`**.
-- **Panel Quota mô hình & Context phiên:**
+- **Panel Quota & Telemetry phiên (`📊 Quota & Phiên`):**
   - Hiển thị ngay phía trên nút **Cài đặt** trong thanh bên:
-    - Hạn mức còn lại theo nhóm **Gemini** (`Tuần`, `5h`) và **Claude & GPT** (`Tuần`, `5h`) kèm thời gian reset.
-    - Thanh theo dõi **Context phiên** hiện tại (`Input + Cache / Context window`) và nút đồng bộ thủ công `↻`.
-  - Truy vấn trực tiếp Language Server nội bộ qua `ipcMain` / `ipcRenderer` (không cần cấu hình token thủ công).
+    - Hạn mức còn lại theo nhóm **Gemini** (`Tuần`, `5h`) và **Claude & GPT** (`Tuần`, `5h`) kèm thời gian reset tiếng Việt (`4ng 5g`, `4g 28p`).
+    - **Vòng tròn Context (Context Ring SVG)** hiển thị token đang dùng / context window (`%` đổi màu cảnh báo ở mức `80%` và `95%`).
+    - **Thống kê phiên trực tiếp:** tỷ lệ **Cache Hit (%)**, tốc độ sinh token (**`tok/s`** lọc bỏ burst xả buffer cuối luồng), **chi phí API tham chiếu ước tính (`~$`)** và số request; rê chuột để xem thêm **Peak `tok/s`**, **TTFT trung bình**, **Model time** và số lần nén context (**compactions**).
+  - Cơ chế **cache metadata theo `stepCount:lastModifiedTime`** trong tiến trình chính giúp tránh gọi lại `GetCascadeTrajectoryGeneratorMetadata` khi cuộc trò chuyện không đổi, giảm tải tối đa trên các hội thoại dài.
+- **Bố cục gọn (Compact Layout):**
+  - Nút **`⊟`** ngay trên tiêu đề panel cho phép bật/tắt chế độ thu gọn giãn dòng (`line-height: 1.4`) và khoảng cách khối chat giống `agy-powertools`.
 - **Tự động giữ patch sau khi Antigravity cập nhật:**
   - Task `AntigravityViAutoPatch` kiểm tra mỗi 10 phút và tự động patch lại `app.asar` ngay khi Antigravity đóng.
   - Nút tắt Desktop **Việt hóa Antigravity** (`patch-now.cmd` + `vi-antigravity.ico`) giúp đóng, patch lại và mở lại Antigravity chỉ bằng 1 cú đúp chuột.
@@ -49,9 +53,9 @@ node .\unpatch-antigravity.mjs
 
 ## Cấu trúc thư mục
 
-- `patch-antigravity.mjs`: đọc/vá `dist/main.js` và `dist/preload.js` trong `app.asar`, tự sao lưu `app.asar.orig`.
+- `patch-antigravity.mjs`: đọc/vá `dist/main.js` và `dist/preload.js` trong `app.asar`, tự sao lưu `app.asar.orig`, xử lý RPC Quota/Context/Tốc độ/Chi phí kèm cache.
 - `unpatch-antigravity.mjs`: khôi phục `app.asar` gốc từ `app.asar.orig`.
-- `vi-inject.js`: script tiêm vào renderer xử lý Việt hóa DOM, nút chuyển `VI/EN`, panel Quota và Context phiên.
+- `vi-inject.js`: script tiêm vào renderer xử lý Việt hóa DOM lọc ngữ cảnh, nút `VI/EN`, bố cục gọn `⊟`, panel Quota, Context Ring, Cache Hit, tốc độ và chi phí.
 - `vi-dict.json`: từ điển Việt hóa (`exact`, `placeholders`, `patterns`).
 - `patch-now.cmd`: đóng `Antigravity.exe`, chạy patch và mở lại ứng dụng.
 - `auto-patch.ps1`: script kiểm tra định kỳ để tự patch lại sau khi Antigravity cập nhật.
