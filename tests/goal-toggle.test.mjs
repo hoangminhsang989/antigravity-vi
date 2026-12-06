@@ -65,6 +65,7 @@ test('handleGoalRpc dispatches orbitGoal.prepare and orbitGoal.readNote', () => 
     assert.equal(note.content, 'OK');
     assert.equal(handleGoalRpc({ id: 3, method: 'other.method' }), null);
     assert.match(GOAL_RENDERER_SCRIPT, /orbit_goal_mode_/);
+    assert.doesNotThrow(() => new Function(GOAL_RENDERER_SCRIPT));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
