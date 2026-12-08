@@ -137,7 +137,7 @@ pub fn run_guarded_exec(config_path: &Path, args: ExecArgs) -> i32 {
     );
 
     // Prepare PowerShell invocation + throttling env vars
-    let env_overrides = build_env_overrides(&initial_limits, initial_paused);
+    let env_overrides = build_env_overrides(&initial_limits, logical_cpus, initial_paused);
     let (ps_cmdline, cleanup_script_path) = build_powershell_cmdline(&args.command_line);
 
     let child = match SpawnedProcess::spawn_suspended(&ps_cmdline, None, &env_overrides) {
@@ -296,12 +296,17 @@ pub fn run_guarded_exec(config_path: &Path, args: ExecArgs) -> i32 {
     code
 }
 
-fn build_env_overrides(limits: &TierConfig, paused: bool) -> HashMap<String, String> {
+fn build_env_overrides(
+    limits: &TierConfig,
+    logical_cpus: u32,
+    paused: bool,
+) -> HashMap<String, String> {
     let mut env = HashMap::new();
     if paused {
         return env;
     }
-    let t = limits.env_max_threads.max(1).to_string();
+    let threads = limits.env_max_threads.min(logical_cpus.max(1)).max(1);
+    let t = threads.to_string();
     let set_if_absent = |map: &mut HashMap<String, String>, key: &str, val: String| {
         if std::env::var(key).is_err() {
             map.insert(key.to_string(), val);
@@ -317,7 +322,7 @@ fn build_env_overrides(limits: &TierConfig, paused: bool) -> HashMap<String, Str
     set_if_absent(
         &mut env,
         "UV_THREADPOOL_SIZE",
-        limits.env_max_threads.max(2).to_string(),
+        threads.max(4).to_string(),
     );
     set_if_absent(&mut env, "AGY_GUARD_ACTIVE", "1".to_string());
 

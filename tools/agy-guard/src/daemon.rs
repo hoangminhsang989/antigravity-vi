@@ -62,6 +62,7 @@ struct Coordinator {
     active_tier: TierLevel,
     tier_reason: String,
     last_tier_pressure_at: Instant,
+    escalate_streak: u32,
     jobs: HashMap<String, LiveJob>,
     queue_order: VecDeque<String>,
     last_granted_session: Option<String>,
@@ -90,6 +91,7 @@ impl Coordinator {
             active_tier: initial_tier,
             tier_reason: "Khởi động ổn định".to_string(),
             last_tier_pressure_at: Instant::now(),
+            escalate_streak: 0,
             jobs: HashMap::new(),
             queue_order: VecDeque::new(),
             last_granted_session: None,
@@ -186,7 +188,9 @@ impl Coordinator {
             .started_at
             .map(|t| t.elapsed() < Duration::from_secs(3))
             .unwrap_or(true);
-        (j.io_read_mbps + j.io_write_mbps) >= 1.5 || fresh
+        // Use write bandwidth only: Windows GetProcessIoCounters ReadTransferCount includes
+        // RAM page-cache hits (often 300+ MB/s on a 0% busy SSD).
+        j.io_write_mbps >= 4.0 || fresh
     }
 
     fn busy_running_jobs_count(&self) -> usize {
@@ -196,11 +200,12 @@ impl Coordinator {
             .count()
     }
 
-    fn effective_limits_for_job(&self, _job_drive: &str) -> TierConfig {
+    fn effective_limits_for_job(&self, job_id: &str) -> TierConfig {
         let mut lim = self.active_limits();
         if self.is_paused() || !self.config.share_speed_budget {
             return lim;
         }
+        let tier_cap = lim.cpu_cap_pct as usize;
         let busy_cpu = self
             .jobs
             .values()
@@ -208,13 +213,27 @@ impl Coordinator {
             .count()
             .max(1);
         if busy_cpu > 1 {
-            // Keep a healthy 25% minimum floor per job so no compiler/script gets starved to 10-12%
-            let shared_cpu = ((lim.cpu_cap_pct as usize + busy_cpu - 1) / busy_cpu)
-                .clamp(25, lim.cpu_cap_pct as usize) as u32;
-            lim.cpu_cap_pct = shared_cpu;
+            // Work-conserving CPU budgeting: guarantee at least fair_share (>=25%),
+            // and let this job borrow all unused CPU budget from siblings that are I/O-bound or light.
+            let fair_cpu = ((tier_cap + busy_cpu - 1) / busy_cpu).clamp(25, tier_cap);
+            let other_cpu: f64 = self
+                .jobs
+                .iter()
+                .filter(|(id, j)| id.as_str() != job_id && j.state == JobState::Running)
+                .map(|(_, j)| j.cpu_pct)
+                .sum();
+            let remaining_cpu = ((tier_cap as f64 - other_cpu).ceil().max(0.0)) as usize;
+            let desired = fair_cpu.max(remaining_cpu).min(tier_cap);
+            let quantized = if desired >= tier_cap {
+                tier_cap
+            } else {
+                (((desired + 4) / 5) * 5).clamp(fair_cpu, tier_cap)
+            };
+            lim.cpu_cap_pct = quantized as u32;
         }
         for (drv, dlim) in lim.drive_io_limits.iter_mut() {
             if dlim.enabled && dlim.max_mbps > 0 {
+                let max_mbps = dlim.max_mbps as usize;
                 let busy_drv = self
                     .jobs
                     .values()
@@ -222,9 +241,26 @@ impl Coordinator {
                     .count()
                     .max(1);
                 if busy_drv > 1 {
-                    let shared_mbps = ((dlim.max_mbps as usize + busy_drv - 1) / busy_drv)
-                        .max(8) as u64;
-                    dlim.max_mbps = shared_mbps;
+                    let fair_mbps = ((max_mbps + busy_drv - 1) / busy_drv).clamp(12, max_mbps);
+                    let other_drv_write: f64 = self
+                        .jobs
+                        .iter()
+                        .filter(|(id, j)| {
+                            id.as_str() != job_id
+                                && j.state == JobState::Running
+                                && j.drive.eq_ignore_ascii_case(drv)
+                        })
+                        .map(|(_, j)| j.io_write_mbps)
+                        .sum();
+                    let remaining_mbps =
+                        ((max_mbps as f64 - other_drv_write).ceil().max(0.0)) as usize;
+                    let desired = fair_mbps.max(remaining_mbps).min(max_mbps);
+                    let quantized = if desired >= max_mbps {
+                        max_mbps
+                    } else {
+                        (((desired + 4) / 5) * 5).clamp(fair_mbps, max_mbps)
+                    };
+                    dlim.max_mbps = quantized as u64;
                 }
             }
         }
@@ -372,18 +408,13 @@ impl Coordinator {
 
         let mut granted_session = None;
         let mut msg_log = None;
-        let job_drive = self
-            .jobs
-            .get(job_id)
-            .map(|j| j.drive.clone())
-            .unwrap_or_else(|| "C".to_string());
         // Mark Running first so effective_limits_for_job includes this job in busy counts!
         if let Some(job) = self.jobs.get_mut(job_id) {
             job.state = JobState::Running;
             job.started_at = Some(Instant::now());
             job.wait_reason.clear();
         }
-        let limits = self.effective_limits_for_job(&job_drive);
+        let limits = self.effective_limits_for_job(job_id);
         let sig = self.limit_signature(tier, paused, &limits);
         if let Some(job) = self.jobs.get_mut(job_id) {
             job.last_sent_sig = sig;
@@ -531,35 +562,44 @@ impl Coordinator {
         }
     }
 
-    fn evaluate_auto_tier(&self, busy_unwrapped_workers: usize) -> (TierLevel, String) {
+    fn evaluate_auto_tier(&self, busy_unwrapped_workers: usize) -> (TierLevel, String, bool) {
         let p = &self.config.pressure;
         let active_jobs = self.busy_running_jobs_count() + self.queue_order.len();
         let effective_load_jobs = active_jobs.max(busy_unwrapped_workers);
-        let worker_io = self.system_stats.worker_io_read_mbps + self.system_stats.worker_io_write_mbps;
+        // Only count dirty writes for disk pressure — Windows ReadTransferCount counts RAM cache reads!
+        let worker_write_io = self.system_stats.worker_io_write_mbps;
+        let worker_cpu = self.system_stats.worker_cpu_pct;
 
         // Check Strict triggers first (real resource saturation only)
         if effective_load_jobs >= p.strict_jobs_gte {
             return (
                 TierLevel::Strict,
                 format!("{} tác vụ nặng đồng thời (≥ {})", effective_load_jobs, p.strict_jobs_gte),
-            );
-        }
-        if self.system_stats.cpu_pct >= p.strict_cpu_pct {
-            return (
-                TierLevel::Strict,
-                format!("CPU {:.0}% (≥ {:.0}%)", self.system_stats.cpu_pct, p.strict_cpu_pct),
+                true,
             );
         }
         if self.system_stats.ram_pct >= p.strict_ram_pct {
             return (
                 TierLevel::Strict,
                 format!("RAM {:.0}% (≥ {:.0}%)", self.system_stats.ram_pct, p.strict_ram_pct),
+                true,
             );
         }
-        if worker_io >= p.strict_worker_io_mbps {
+        if self.system_stats.cpu_pct >= p.strict_cpu_pct && worker_cpu >= 25.0 {
             return (
                 TierLevel::Strict,
-                format!("Đĩa tool {:.1} MB/s (≥ {:.0} MB/s)", worker_io, p.strict_worker_io_mbps),
+                format!(
+                    "CPU {:.0}% (tool {:.0}%, ≥ {:.0}%)",
+                    self.system_stats.cpu_pct, worker_cpu, p.strict_cpu_pct
+                ),
+                false,
+            );
+        }
+        if worker_write_io >= p.strict_worker_io_mbps {
+            return (
+                TierLevel::Strict,
+                format!("Ghi đĩa tool {:.1} MB/s (≥ {:.0} MB/s)", worker_write_io, p.strict_worker_io_mbps),
+                false,
             );
         }
 
@@ -568,53 +608,74 @@ impl Coordinator {
             return (
                 TierLevel::Balanced,
                 format!("{} tác vụ nặng cùng lúc", effective_load_jobs),
-            );
-        }
-        if self.system_stats.cpu_pct >= p.balanced_cpu_pct {
-            return (
-                TierLevel::Balanced,
-                format!("CPU {:.0}% (≥ {:.0}%)", self.system_stats.cpu_pct, p.balanced_cpu_pct),
+                true,
             );
         }
         if self.system_stats.ram_pct >= p.balanced_ram_pct {
             return (
                 TierLevel::Balanced,
                 format!("RAM {:.0}% (≥ {:.0}%)", self.system_stats.ram_pct, p.balanced_ram_pct),
+                true,
             );
         }
-        if worker_io >= p.balanced_worker_io_mbps {
+        if self.system_stats.cpu_pct >= p.balanced_cpu_pct && worker_cpu >= 20.0 {
             return (
                 TierLevel::Balanced,
-                format!("Đĩa tool {:.1} MB/s (≥ {:.0} MB/s)", worker_io, p.balanced_worker_io_mbps),
+                format!(
+                    "CPU {:.0}% (tool {:.0}%, ≥ {:.0}%)",
+                    self.system_stats.cpu_pct, worker_cpu, p.balanced_cpu_pct
+                ),
+                false,
+            );
+        }
+        if worker_write_io >= p.balanced_worker_io_mbps {
+            return (
+                TierLevel::Balanced,
+                format!("Ghi đĩa tool {:.1} MB/s (≥ {:.0} MB/s)", worker_write_io, p.balanced_worker_io_mbps),
+                false,
             );
         }
 
-        (TierLevel::Solo, "Tài nguyên thoáng — chạy tốc độ cao".to_string())
+        (TierLevel::Solo, "Tài nguyên thoáng — chạy tốc độ tối đa".to_string(), true)
     }
 
     fn recompute_tier_and_broadcast(&mut self, busy_unwrapped_workers: usize) -> bool {
-        let (target_tier, target_reason) = match self.config.mode {
+        let (target_tier, target_reason, immediate) = match self.config.mode {
             GuardMode::Auto => self.evaluate_auto_tier(busy_unwrapped_workers),
-            GuardMode::Solo => (TierLevel::Solo, "Chế độ thủ công: Solo".to_string()),
-            GuardMode::Balanced => (TierLevel::Balanced, "Chế độ thủ công: Balanced".to_string()),
-            GuardMode::Strict => (TierLevel::Strict, "Chế độ thủ công: Strict".to_string()),
-            GuardMode::Paused => (TierLevel::Solo, "Đang tạm dừng điều phối".to_string()),
+            GuardMode::Solo => (TierLevel::Solo, "Chế độ thủ công: Solo".to_string(), true),
+            GuardMode::Balanced => (TierLevel::Balanced, "Chế độ thủ công: Balanced".to_string(), true),
+            GuardMode::Strict => (TierLevel::Strict, "Chế độ thủ công: Strict".to_string(), true),
+            GuardMode::Paused => (TierLevel::Solo, "Đang tạm dừng điều phối".to_string(), true),
         };
 
         let mut changed = false;
         if self.config.mode == GuardMode::Auto {
             if target_tier > self.active_tier {
-                // Escalate immediately!
-                self.active_tier = target_tier;
-                self.tier_reason = target_reason;
-                self.last_tier_pressure_at = Instant::now();
-                changed = true;
+                if immediate {
+                    self.active_tier = target_tier;
+                    self.tier_reason = target_reason;
+                    self.last_tier_pressure_at = Instant::now();
+                    self.escalate_streak = 0;
+                    changed = true;
+                } else {
+                    // Debounce transient 1s CPU/IO spikes: require 3 consecutive polls before tightening
+                    self.escalate_streak = self.escalate_streak.saturating_add(1);
+                    if self.escalate_streak >= 3 {
+                        self.active_tier = target_tier;
+                        self.tier_reason = target_reason;
+                        self.last_tier_pressure_at = Instant::now();
+                        self.escalate_streak = 0;
+                        changed = true;
+                    }
+                }
             } else if target_tier == self.active_tier {
+                self.escalate_streak = 0;
                 if target_tier > TierLevel::Solo {
                     self.last_tier_pressure_at = Instant::now();
                 }
                 self.tier_reason = target_reason;
             } else {
+                self.escalate_streak = 0;
                 // De-escalate only after cooldown
                 let cooldown = Duration::from_secs(self.config.pressure.relax_cooldown_sec);
                 if self.last_tier_pressure_at.elapsed() >= cooldown {
@@ -624,6 +685,7 @@ impl Coordinator {
                 }
             }
         } else if target_tier != self.active_tier || self.tier_reason != target_reason {
+            self.escalate_streak = 0;
             if target_tier != self.active_tier {
                 changed = true;
             }
@@ -655,14 +717,14 @@ impl Coordinator {
         let tier = self.active_tier;
         let paused = self.is_paused();
         let cpus = self.logical_cpus;
-        let job_ids: Vec<(String, String)> = self
+        let job_ids: Vec<String> = self
             .jobs
             .iter()
             .filter(|(_, j)| j.state == JobState::Running)
-            .map(|(id, j)| (id.clone(), j.drive.clone()))
+            .map(|(id, _)| id.clone())
             .collect();
-        for (id, drv) in job_ids {
-            let limits = self.effective_limits_for_job(&drv);
+        for id in job_ids {
+            let limits = self.effective_limits_for_job(&id);
             let sig = self.limit_signature(tier, paused, &limits);
             if let Some(job) = self.jobs.get_mut(&id) {
                 job.last_sent_sig = sig;
@@ -680,14 +742,14 @@ impl Coordinator {
         let tier = self.active_tier;
         let paused = self.is_paused();
         let cpus = self.logical_cpus;
-        let job_ids: Vec<(String, String)> = self
+        let job_ids: Vec<String> = self
             .jobs
             .iter()
             .filter(|(_, j)| j.state == JobState::Running)
-            .map(|(id, j)| (id.clone(), j.drive.clone()))
+            .map(|(id, _)| id.clone())
             .collect();
-        for (id, drv) in job_ids {
-            let limits = self.effective_limits_for_job(&drv);
+        for id in job_ids {
+            let limits = self.effective_limits_for_job(&id);
             let sig = self.limit_signature(tier, paused, &limits);
             if let Some(job) = self.jobs.get_mut(&id) {
                 if job.last_sent_sig != sig {
@@ -1030,7 +1092,7 @@ fn watchdog_loop(state: Arc<Mutex<Coordinator>>) {
             total_worker_write_mbps += write_kbps / 1024.0;
             if !wrapped {
                 unwrapped_pool_ram_mb += ram_mb;
-                if cpu_pct >= 12.0 || (read_kbps + write_kbps) >= 8192.0 {
+                if cpu_pct >= 12.0 || write_kbps >= 16384.0 {
                     busy_unwrapped_workers += 1;
                 }
             }
@@ -1497,37 +1559,53 @@ mod tests {
         coord.register_job("j2".into(), "s2".into(), "D".into(), ExecMode::Heavy, "cmd2".into(), 2, tx2);
         coord.register_job("j3".into(), "s3".into(), "D".into(), ExecMode::Heavy, "cmd3".into(), 3, tx3);
 
-        // All 3 jobs on D: run immediately with zero queued!
-        // With sane pressure thresholds (balanced_jobs_gte=4), 3 light-CPU jobs stay in Solo (fast!)
+        // All 3 jobs on D: run immediately with zero queued and stay in Solo!
         assert_eq!(coord.running_heavy_count(), 3);
         assert_eq!(coord.queue_order.len(), 0);
         assert_eq!(coord.active_tier, TierLevel::Solo);
 
-        // Speed budget (Solo: 92% CPU, 90 MB/s D:) is split fairly across the 3 busy jobs -> 31% CPU (>=25% floor), 30 MB/s D:
-        let lim = coord.effective_limits_for_job("D");
-        assert_eq!(lim.cpu_cap_pct, 31);
-        assert_eq!(lim.drive_io_limits.get("D").unwrap().max_mbps, 30);
+        // Work-conserving check: when sibling jobs are light (j2=6%, j3=8%), j1 borrows
+        // their unused CPU budget (98 - 14 = 84 -> 85%) instead of being choked to 98/3=33%!
+        coord.jobs.get_mut("j1").unwrap().cpu_pct = 20.0;
+        coord.jobs.get_mut("j2").unwrap().cpu_pct = 6.0;
+        coord.jobs.get_mut("j3").unwrap().cpu_pct = 8.0;
+        let lim_wc = coord.effective_limits_for_job("j1");
+        assert_eq!(lim_wc.cpu_cap_pct, 85);
+        assert_eq!(lim_wc.drive_io_limits.get("D").unwrap().max_mbps, 120);
 
-        // Adding a 4th busy job escalates smoothly to Balanced (80% CPU -> 25% floor per job)
-        let (tx4, _rx4) = mpsc::channel();
-        coord.register_job("j4".into(), "s4".into(), "D".into(), ExecMode::Heavy, "cmd4".into(), 4, tx4);
+        // Adding 3 more busy jobs (6 total) escalates smoothly to Balanced (90% CPU, 75 MB/s D:)
+        for (id, s, pid) in [("j4", "s4", 4), ("j5", "s5", 5), ("j6", "s6", 6)] {
+            let (tx, _rx) = mpsc::channel();
+            coord.register_job(id.into(), s.into(), "D".into(), ExecMode::Heavy, id.into(), pid, tx);
+        }
+        assert_eq!(coord.running_heavy_count(), 6);
+        assert_eq!(coord.queue_order.len(), 0);
         assert_eq!(coord.active_tier, TierLevel::Balanced);
-        let lim4 = coord.effective_limits_for_job("D");
-        assert_eq!(lim4.cpu_cap_pct, 25);
-        assert_eq!(lim4.drive_io_limits.get("D").unwrap().max_mbps, 12);
 
-        // If 3 jobs are idle sleepers (>3s old, 0% CPU, 0 IO), only the 1 busy job gets full speed!
+        // Under genuine heavy contention (all 6 jobs burning 25% CPU and 20 MB/s write on D:),
+        // work-conserving cap smoothly converges to guaranteed fair floor (25% CPU, 15 MB/s D:)
+        for id in ["j1", "j2", "j3", "j4", "j5", "j6"] {
+            if let Some(j) = coord.jobs.get_mut(id) {
+                j.cpu_pct = 25.0;
+                j.io_write_mbps = 20.0;
+            }
+        }
+        let lim_busy = coord.effective_limits_for_job("j1");
+        assert_eq!(lim_busy.cpu_cap_pct, 25);
+        assert_eq!(lim_busy.drive_io_limits.get("D").unwrap().max_mbps, 15);
+
+        // If 5 jobs are idle sleepers (>3s old, 0% CPU, 0 write IO), the 1 busy job gets full speed!
         let old = Instant::now() - Duration::from_secs(10);
-        for id in ["j2", "j3", "j4"] {
+        for id in ["j2", "j3", "j4", "j5", "j6"] {
             if let Some(j) = coord.jobs.get_mut(id) {
                 j.started_at = Some(old);
                 j.cpu_pct = 0.0;
-                j.io_read_mbps = 0.0;
+                j.io_read_mbps = 350.0; // RAM page-cache read MUST NOT count as disk contention!
                 j.io_write_mbps = 0.0;
             }
         }
         assert_eq!(coord.busy_running_jobs_count(), 1);
-        let lim_solo_busy = coord.effective_limits_for_job("D");
+        let lim_solo_busy = coord.effective_limits_for_job("j1");
         assert_eq!(lim_solo_busy.cpu_cap_pct, coord.active_limits().cpu_cap_pct);
         assert_eq!(
             lim_solo_busy.drive_io_limits.get("D").unwrap().max_mbps,

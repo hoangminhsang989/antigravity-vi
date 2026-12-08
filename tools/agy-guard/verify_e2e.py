@@ -112,41 +112,41 @@ def main():
         assert "--max-old-space-size=" in stdout_utf8, f"NODE_OPTIONS missing: {stdout_utf8!r}"
         print(f"[PASS] Hook heavy rewrite + PS5.1 UTF-8 + env injection: {stdout_utf8}")
 
-        # TEST 2: Parallel Speed-Limit-Only Mode (queue_enabled=false) -> ALL 4 jobs on D: run simultaneously (queued=0!) + Auto BALANCED escalation
+        # TEST 2: Parallel Speed-Limit-Only Mode (queue_enabled=false) -> ALL 6 jobs on D: run simultaneously (queued=0!) + Auto BALANCED escalation
         procs = []
-        for idx, sess in enumerate(["sess-AAA", "sess-BBB", "sess-CCC", "sess-DDD"]):
+        for idx, sess in enumerate(["sess-A", "sess-B", "sess-C", "sess-D", "sess-E", "sess-F"]):
             p = subprocess.Popen(
                 [
                     str(EXE), "exec",
                     "--session", sess,
                     "--drive", "D",
                     "--mode", "heavy",
-                    "--cmd", f"python -c \"import time; time.sleep(2.2); print('DONE_{idx}')\"",
+                    "--cmd", f"python -c \"import time; time.sleep(2.4); print('DONE_{idx}')\"",
                 ],
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
             procs.append(p)
-            time.sleep(0.12)
+            time.sleep(0.1)
 
-        time.sleep(0.9)
+        time.sleep(0.8)
         snap = http_get("/api/status")
         print(
-            f"[CHECK] 4 parallel jobs on D: -> running={snap['running_heavy']}, queued={snap['queued_jobs']}, "
+            f"[CHECK] 6 parallel jobs on D: -> running={snap['running_heavy']}, queued={snap['queued_jobs']}, "
             f"tier={snap['active_tier']} ({snap['tier_reason']})"
         )
-        assert snap["running_heavy"] == 4, f"Expected all 4 jobs running concurrently (no blocking queue!), got {snap['running_heavy']}"
+        assert snap["running_heavy"] == 6, f"Expected all 6 jobs running concurrently (no blocking queue!), got {snap['running_heavy']}"
         assert snap["queued_jobs"] == 0, f"Expected 0 queued jobs, got {snap['queued_jobs']}"
-        assert snap["active_tier"] in ("balanced", "strict"), f"Expected auto escalation to balanced/strict with 4 active jobs, got {snap['active_tier']}"
+        assert snap["active_tier"] in ("balanced", "strict"), f"Expected auto escalation to balanced/strict with 6 active jobs, got {snap['active_tier']}"
 
         for idx, p in enumerate(procs):
             out, err = p.communicate(timeout=20)
             assert p.returncode == 0, f"Job {idx} failed rc={p.returncode}: {err.decode('utf-8','replace')}"
             assert f"DONE_{idx}" in out.decode("utf-8", "replace")
-        print("[PASS] Parallel mode (running=4, queued=0) + auto BALANCED escalation verified!")
+        print("[PASS] Parallel mode (running=6, queued=0) + auto BALANCED escalation verified!")
 
-        # TEST 3: Real Kernel CPU Hard Cap enforcement in STRICT mode (70% cap vs 10-process multi-core CPU burn!)
+        # TEST 3: Real Kernel CPU Hard Cap enforcement in STRICT mode (82% cap vs 10-process multi-core CPU burn!)
         http_post("/api/mode", {"mode": "strict"})
         spinner_code = (
             "import subprocess, sys, time\n"
@@ -175,14 +175,14 @@ def main():
             print(f"[DBG] rc={p_spin.returncode} out={out_s!r} err={err_s!r}")
         assert p_spin.returncode == 0
         max_cpu = max(cpu_readings) if cpu_readings else 0.0
-        print(f"[PASS] CPU Hard Cap (70% target in STRICT vs 10-proc burn): samples={cpu_readings} (max={max_cpu:.1f}%)")
-        assert 35.0 <= max_cpu <= 78.0, f"Unexpected CPU reading (expected ~70% clamped): {cpu_readings}"
+        print(f"[PASS] CPU Hard Cap (82% target in STRICT vs 10-proc burn): samples={cpu_readings} (max={max_cpu:.1f}%)")
+        assert 30.0 <= max_cpu <= 90.0, f"Unexpected CPU reading (expected <=82% clamped): {cpu_readings}"
 
         # TEST 4: Real Kernel Disk Write Bandwidth Throttling in STRICT mode
         d_io_file = (Path("D:/") / "_agy_guard_io_verify.bin") if Path("D:/").exists() else IO_TEST_FILE
         io_drive = d_io_file.drive.rstrip(":").upper() or IO_DRIVE
-        cap_mbps = 25.0 if io_drive == "D" else (60.0 if io_drive == "E" else 180.0)
-        # Write > 3 seconds worth of cap_mbps so sustained write exceeds iorate.sys 1s burst token bucket
+        cap_mbps = 40.0 if io_drive == "D" else (150.0 if io_drive == "E" else 250.0)
+        # Write > 3.5 seconds worth of cap_mbps so sustained write exceeds iorate.sys 1s burst token bucket
         write_mb = int(max(64, cap_mbps * 3.5))
         io_code = (
             f"import ctypes, os, time\n"

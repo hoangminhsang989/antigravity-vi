@@ -11,11 +11,11 @@ Công cụ viết bằng Rust (~1.1 MB, chạy nền ~4.5 MB RAM) giúp giảm t
    - Có thể bật lại chế độ xếp hàng giới hạn slot bất cứ lúc nào trên tab *Cấu hình hạn mức (Live)* trong Dashboard.
    - Fail-open: nếu daemon tắt hoặc ở chế độ `Paused`, mọi lệnh đi thẳng không ảnh hưởng Antigravity.
 
-2. **Giới hạn tài nguyên cấp nhân Windows (Job Object + OS Watchdog)**
-   - Tự động chuyển 3 tầng theo tải thực tế (**Solo → Balanced → Strict**, chỉ siết khi CPU ≥ 72%/88% hoặc RAM ≥ 78%/88% hoặc ≥ 4/8 tác vụ ăn tải nặng cùng lúc) và áp dụng **tức thì** lên cả các lệnh đang chạy song song lẫn toàn bộ tiến trình con dưới `language_server.exe` (không bao giờ bóp `Antigravity.exe` UI, `explorer.exe`, `dwm.exe`):
-     - **CPU**: `JobObjectCpuRateControlInformation` (Hard Cap 92% / 80% / 70%, tự chia đều giữa các job đang bận với sàn tối thiểu 25%/job) + **CPU Affinity** (chừa 1 / 2 / 2 luồng sạch cho Windows) + **CPU Priority** (`Normal` / `BelowNormal`, không hạ xuống `Idle` gây bỏ đói).
-     - **Đọc/Ghi đĩa**: `SetIoRateControlInformationJobObject` theo từng ổ đĩa (`\Device\HarddiskVolumeX`) — cắt và chia đều băng thông đọc/ghi trực tiếp (ổ `D:` 90 / 45 / 25 MB/s; ổ `E:` ∞ / 120 / 60 MB/s; ổ `C:` ∞ / ∞ / 180 MB/s) + **I/O Priority** (`Normal` / `Low`).
-     - **RAM**: Trần commit RAM per-job (`8 GB / 6 GB / 4 GB`), giữ `Memory Priority` ở mức `Normal / BelowNormal` để tận dụng RAM trống (không bao giờ xóa Working Set của tiến trình đang chạy), chỉ tự dọn Working Set cho tiến trình đang ngủ khi RAM máy ≥ 85%.
+2. **Giới hạn tài nguyên cấp nhân Windows (Work-Conserving Job Object + OS Watchdog)**
+   - Tự động chuyển 3 tầng theo tải **bền vững** thực tế (**Solo → Balanced → Strict**, chỉ siết khi CPU ≥ 82%/93% kéo dài ≥ 3 giây kèm nhóm tool ăn ≥ 20–25% CPU, hoặc RAM ≥ 82%/90%, hoặc ≥ 6/10 tác vụ nặng cùng lúc — bỏ qua đọc cache trên RAM để không báo giả nghẽn đĩa):
+     - **CPU (Work-Conserving):** `JobObjectCpuRateControlInformation` (trần tổng 98% / 90% / 82%, tự động cho phép mỗi job **mượn toàn bộ CPU nhàn rỗi** từ các job anh em không dùng tới thay vì chia cứng `cap/N`, chỉ chia đều về sàn tối thiểu 25%/job khi mọi job cùng ăn CPU hết công suất) + **CPU Affinity** (dùng đủ 100% luồng ở Solo, chỉ chừa 1 luồng ở Balanced/Strict) + **CPU Priority** (`Normal` / `BelowNormal`).
+     - **Đọc/Ghi đĩa (Work-Conserving):** `SetIoRateControlInformationJobObject` theo từng ổ đĩa (`\Device\HarddiskVolumeX`) — không bóp SSD `C:`/`E:` ở Solo/Balanced, chỉ giới hạn HDD `D:` (120 / 75 / 40 MB/s) và tự mượn băng thông thừa giữa các job trên cùng ổ.
+     - **RAM:** Trần commit rộng (`12 GB / 8 GB / 6 GB` per-job), giữ `Memory Priority = Normal` ở cả 3 tầng để tận dụng tối đa RAM trống, không bao giờ xóa Working Set của tiến trình đang chạy (chỉ tự dọn cho tiến trình đang ngủ khi RAM máy ≥ 88%).
 
 ## Cài đặt & Cách dùng nhanh
 

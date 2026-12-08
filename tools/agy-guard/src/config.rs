@@ -146,7 +146,7 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: false,
-                max_mbps: 300,
+                max_mbps: 400,
                 max_iops: 0,
             },
         );
@@ -154,7 +154,7 @@ impl TierConfig {
             "E".to_string(),
             DriveIoLimit {
                 enabled: false,
-                max_mbps: 200,
+                max_mbps: 300,
                 max_iops: 0,
             },
         );
@@ -162,20 +162,20 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 90,
+                max_mbps: 120,
                 max_iops: 0,
             },
         );
         Self {
-            cpu_cap_pct: 92,
-            reserve_threads: 1,
+            cpu_cap_pct: 98,
+            reserve_threads: 0,
             cpu_priority: CpuPriority::Normal,
             io_priority: IoPriority::Normal,
             memory_priority: MemoryPriority::Normal,
-            job_ram_cap_mb: 8192,
-            pool_ram_cap_mb: 20480,
-            env_max_threads: 6,
-            node_max_old_space_mb: 4096,
+            job_ram_cap_mb: 12288,
+            pool_ram_cap_mb: 24576,
+            env_max_threads: 10,
+            node_max_old_space_mb: 6144,
             drive_io_limits: drives,
         }
     }
@@ -186,15 +186,15 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: false,
-                max_mbps: 250,
+                max_mbps: 350,
                 max_iops: 0,
             },
         );
         drives.insert(
             "E".to_string(),
             DriveIoLimit {
-                enabled: true,
-                max_mbps: 120,
+                enabled: false,
+                max_mbps: 250,
                 max_iops: 0,
             },
         );
@@ -202,20 +202,20 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 45,
+                max_mbps: 75,
                 max_iops: 0,
             },
         );
         Self {
-            cpu_cap_pct: 80,
-            reserve_threads: 2,
+            cpu_cap_pct: 90,
+            reserve_threads: 1,
             cpu_priority: CpuPriority::BelowNormal,
             io_priority: IoPriority::Normal,
             memory_priority: MemoryPriority::Normal,
-            job_ram_cap_mb: 6144,
-            pool_ram_cap_mb: 18432,
-            env_max_threads: 4,
-            node_max_old_space_mb: 3072,
+            job_ram_cap_mb: 8192,
+            pool_ram_cap_mb: 22528,
+            env_max_threads: 8,
+            node_max_old_space_mb: 4096,
             drive_io_limits: drives,
         }
     }
@@ -226,7 +226,7 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 180,
+                max_mbps: 250,
                 max_iops: 0,
             },
         );
@@ -234,7 +234,7 @@ impl TierConfig {
             "E".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 60,
+                max_mbps: 150,
                 max_iops: 0,
             },
         );
@@ -242,20 +242,20 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 25,
+                max_mbps: 40,
                 max_iops: 0,
             },
         );
         Self {
-            cpu_cap_pct: 70,
-            reserve_threads: 2,
+            cpu_cap_pct: 82,
+            reserve_threads: 1,
             cpu_priority: CpuPriority::BelowNormal,
             io_priority: IoPriority::Low,
-            memory_priority: MemoryPriority::BelowNormal,
-            job_ram_cap_mb: 4096,
-            pool_ram_cap_mb: 14336,
-            env_max_threads: 2,
-            node_max_old_space_mb: 2048,
+            memory_priority: MemoryPriority::Normal,
+            job_ram_cap_mb: 6144,
+            pool_ram_cap_mb: 18432,
+            env_max_threads: 6,
+            node_max_old_space_mb: 4096,
             drive_io_limits: drives,
         }
     }
@@ -280,17 +280,17 @@ pub struct PressureConfig {
 impl Default for PressureConfig {
     fn default() -> Self {
         Self {
-            balanced_jobs_gte: 4,
-            strict_jobs_gte: 8,
-            balanced_cpu_pct: 72.0,
-            strict_cpu_pct: 88.0,
-            balanced_ram_pct: 78.0,
-            strict_ram_pct: 88.0,
-            balanced_worker_io_mbps: 50.0,
-            strict_worker_io_mbps: 100.0,
-            relax_cooldown_sec: 4,
-            ram_trim_threshold_pct: 85.0,
-            ram_trim_min_process_mb: 256,
+            balanced_jobs_gte: 6,
+            strict_jobs_gte: 10,
+            balanced_cpu_pct: 82.0,
+            strict_cpu_pct: 93.0,
+            balanced_ram_pct: 82.0,
+            strict_ram_pct: 90.0,
+            balanced_worker_io_mbps: 120.0,
+            strict_worker_io_mbps: 250.0,
+            relax_cooldown_sec: 3,
+            ram_trim_threshold_pct: 88.0,
+            ram_trim_min_process_mb: 384,
         }
     }
 }
