@@ -31,7 +31,7 @@ Bộ **Việt hóa giao diện & nâng cấp toàn diện Antigravity Desktop** 
    - **Hiển thị dung lượng dữ liệu từng phiên** ngay trên thanh bên (màu theo ngưỡng cảnh báo) và thanh Composer, kèm bảng gợi ý dọn dung lượng + nút **Nén `.db` online tại chỗ** không cần tắt Antigravity và không cần mở chat mới (`scripts/compact-sessions.py` / `scripts/compact-sessions.ps1`).
    - **Biểu tượng trạng thái đang chạy màu xanh lá** trên thanh bên để dễ phân biệt phiên đang hoạt động.
 7. **Bộ điều phối đa phiên & giới hạn tài nguyên Windows — `agy-guard` (`tools/agy-guard/`):**
-   - Viết bằng Rust (~1.1 MB, chạy nền ~4.5 MB RAM), phối hợp 2 lớp: hàng đợi `PreToolUse` công bằng (giới hạn lệnh nặng theo toàn máy / từng phiên / từng ổ đĩa) và **Windows Job Object + OS Watchdog** tự chuyển 3 tầng (**Solo → Balanced → Strict**) giới hạn CPU Hard Cap, CPU Affinity, Disk I/O MB/s theo từng ổ (`SetIoRateControlInformationJobObject`) và RAM commit.
+   - Viết bằng Rust (~1.1 MB, chạy nền ~4.7 MB RAM), mặc định cho **mọi tác vụ chạy song song ngay lập tức** (`queue_enabled: false`, có thể bật lại xếp hàng trong Dashboard) và chỉ **tự động chia đều giới hạn tốc độ** CPU Hard Cap, CPU Affinity, Disk I/O MB/s theo từng ổ (`SetIoRateControlInformationJobObject`) và RAM commit theo số tác vụ thực sự đang ăn tải qua **Windows Job Object + OS Watchdog** (**Solo → Balanced → Strict**).
    - Kèm **Dashboard trực tiếp** tại `http://127.0.0.1:47890` và biểu tượng **System Tray** (`tray.pyw`).
 8. **Tự động giữ patch sau cập nhật Antigravity:**
    - Desktop shortcut **Việt hóa Antigravity** (`patch-now.cmd` + `vi-antigravity.ico`) và task `AntigravityViAutoPatch` giữ nguyên sau mỗi lần cập nhật ứng dụng.

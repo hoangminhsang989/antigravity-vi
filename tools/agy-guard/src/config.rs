@@ -186,7 +186,7 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 80,
+                max_mbps: 100,
                 max_iops: 0,
             },
         );
@@ -194,7 +194,7 @@ impl TierConfig {
             "E".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 35,
+                max_mbps: 45,
                 max_iops: 0,
             },
         );
@@ -202,13 +202,13 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 18,
+                max_mbps: 22,
                 max_iops: 0,
             },
         );
         Self {
-            cpu_cap_pct: 55,
-            reserve_threads: 4,
+            cpu_cap_pct: 60,
+            reserve_threads: 3,
             cpu_priority: CpuPriority::BelowNormal,
             io_priority: IoPriority::Low,
             memory_priority: MemoryPriority::Low,
@@ -226,7 +226,7 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 30,
+                max_mbps: 50,
                 max_iops: 0,
             },
         );
@@ -234,7 +234,7 @@ impl TierConfig {
             "E".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 15,
+                max_mbps: 25,
                 max_iops: 0,
             },
         );
@@ -242,20 +242,20 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 8,
+                max_mbps: 12,
                 max_iops: 0,
             },
         );
         Self {
-            cpu_cap_pct: 35,
-            reserve_threads: 6,
+            cpu_cap_pct: 45,
+            reserve_threads: 4,
             cpu_priority: CpuPriority::Idle,
             io_priority: IoPriority::VeryLow,
             memory_priority: MemoryPriority::VeryLow,
             job_ram_cap_mb: 2560,
             pool_ram_cap_mb: 8192,
-            env_max_threads: 1,
-            node_max_old_space_mb: 1024,
+            env_max_threads: 2,
+            node_max_old_space_mb: 1536,
             drive_io_limits: drives,
         }
     }
@@ -389,6 +389,8 @@ pub struct Config {
     pub mode: GuardMode,
     pub poll_interval_ms: u64,
     pub hook_enabled: bool,
+    pub queue_enabled: bool,
+    pub share_speed_budget: bool,
     pub watchdog_enabled: bool,
     pub max_concurrent_global: usize,
     pub max_concurrent_per_session: usize,
@@ -422,9 +424,9 @@ impl Default for TiersConfig {
 impl Default for Config {
     fn default() -> Self {
         let mut per_drive = BTreeMap::new();
-        per_drive.insert("C".to_string(), 2);
-        per_drive.insert("D".to_string(), 1);
-        per_drive.insert("E".to_string(), 1);
+        per_drive.insert("C".to_string(), 4);
+        per_drive.insert("D".to_string(), 2);
+        per_drive.insert("E".to_string(), 2);
 
         Self {
             http_port: 47890,
@@ -432,9 +434,11 @@ impl Default for Config {
             mode: GuardMode::Auto,
             poll_interval_ms: 1000,
             hook_enabled: true,
+            queue_enabled: false,
+            share_speed_budget: true,
             watchdog_enabled: true,
-            max_concurrent_global: 2,
-            max_concurrent_per_session: 1,
+            max_concurrent_global: 6,
+            max_concurrent_per_session: 2,
             per_drive_concurrency: per_drive,
             govern_root_processes: vec!["language_server.exe".to_string()],
             govern_extra_processes: vec![],

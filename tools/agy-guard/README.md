@@ -4,16 +4,17 @@ Công cụ viết bằng Rust (~1.1 MB, chạy nền ~4.5 MB RAM) giúp giảm t
 
 ## Cơ chế hoạt động (2 lớp phối hợp)
 
-1. **Hàng đợi đa phiên công bằng (`PreToolUse` Hook + Wrapper)**
-   - Chặn và xếp hàng các lệnh nặng (`pytest`, `cargo`, `npm`, `node`, `python`, `pyinstaller`, `msbuild`, `rg`...) qua hook `PreToolUse` của Antigravity.
-   - Giới hạn số lệnh nặng chạy đồng thời toàn máy (mặc định `2`), theo từng phiên (`1`), và **khóa theo từng ổ đĩa** (`D:` HDD = `1`, `E:` SSD không DRAM = `1`, `C:` SSD = `2`).
+1. **Chạy song song tất cả + Tự chia đều tốc độ (`PreToolUse` Hook + Wrapper)**
+   - Mặc định **không xếp hàng chặn lệnh** (`queue_enabled: false`) — mọi tác vụ nặng (`pytest`, `cargo`, `npm`, `node`, `python`, `pyinstaller`, `msbuild`, `rg`...) từ mọi phiên đều **chạy song song ngay lập tức**, không bị kẹt chờ tiến trình khác.
+   - Tự động chia đều ngân sách tốc độ CPU % và băng thông đĩa MB/s theo số tác vụ **thực sự đang ăn tải** (`share_speed_budget: true`, bỏ qua các tiến trình đang ngủ ở 0% CPU).
    - Tự inject biến môi trường giảm đa luồng nội bộ (`CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS`, `OMP_NUM_THREADS`, `NODE_OPTIONS=--max-old-space-size=...`).
+   - Có thể bật lại chế độ xếp hàng giới hạn slot bất cứ lúc nào trên tab *Cấu hình hạn mức (Live)* trong Dashboard.
    - Fail-open: nếu daemon tắt hoặc ở chế độ `Paused`, mọi lệnh đi thẳng không ảnh hưởng Antigravity.
 
 2. **Giới hạn tài nguyên cấp nhân Windows (Job Object + OS Watchdog)**
-   - Tự động chuyển 3 tầng theo tải thực tế (**Solo → Balanced → Strict**) và áp dụng **tức thì** lên cả các lệnh đang chạy dở lẫn toàn bộ tiến trình con dưới `language_server.exe` (không bao giờ bóp `Antigravity.exe` UI, `explorer.exe`, `dwm.exe`):
-     - **CPU**: `JobObjectCpuRateControlInformation` (Hard Cap 85% / 55% / 35%) + **CPU Affinity** (chừa 2 / 4 / 6 luồng sạch cho Windows) + **CPU Priority** (`BelowNormal` / `Idle`).
-     - **Đọc/Ghi đĩa**: `SetIoRateControlInformationJobObject` theo từng ổ đĩa (`\Device\HarddiskVolumeX`) — cắt băng thông đọc/ghi trực tiếp (ổ `D:` 50 / 18 / 8 MB/s; ổ `E:` 120 / 35 / 15 MB/s; ổ `C:` ∞ / 80 / 30 MB/s) + hạ **I/O Priority** (`Low` / `VeryLow`).
+   - Tự động chuyển 3 tầng theo tải thực tế (**Solo → Balanced → Strict**) và áp dụng **tức thì** lên cả các lệnh đang chạy song song lẫn toàn bộ tiến trình con dưới `language_server.exe` (không bao giờ bóp `Antigravity.exe` UI, `explorer.exe`, `dwm.exe`):
+     - **CPU**: `JobObjectCpuRateControlInformation` (Hard Cap 85% / 60% / 45%, tự chia đều giữa các job đang bận) + **CPU Affinity** (chừa 2 / 3 / 4 luồng sạch cho Windows) + **CPU Priority** (`BelowNormal` / `Idle`).
+     - **Đọc/Ghi đĩa**: `SetIoRateControlInformationJobObject` theo từng ổ đĩa (`\Device\HarddiskVolumeX`) — cắt và chia đều băng thông đọc/ghi trực tiếp (ổ `D:` 50 / 22 / 12 MB/s; ổ `E:` 120 / 45 / 25 MB/s; ổ `C:` ∞ / 100 / 50 MB/s) + hạ **I/O Priority** (`Low` / `VeryLow`).
      - **RAM**: Trần commit RAM per-job (`6 GB / 4 GB / 2.5 GB`), hạ **Memory Priority** (`Low` / `VeryLow`) để ưu tiên giữ RAM cho ứng dụng của bạn, và tự dọn Working Set khi RAM máy ≥ 78%.
 
 ## Cài đặt & Cách dùng nhanh

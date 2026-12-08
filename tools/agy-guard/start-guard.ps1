@@ -49,8 +49,8 @@ if ($InstallStartup) {
     Write-Output "Đã cài tự khởi động cùng Windows: $StartupLink"
 }
 
-$running = Get-Process -Name "agy-guard" -ErrorAction SilentlyContinue
-if (!$running) {
+$daemonRunning = Get-CimInstance Win32_Process -Filter "Name='agy-guard.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*daemon*" }
+if (!$daemonRunning) {
     Start-Process -FilePath $Exe -ArgumentList "daemon" -WorkingDirectory $Root -WindowStyle Hidden
     Start-Sleep -Milliseconds 600
 }

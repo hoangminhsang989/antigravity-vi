@@ -50,6 +50,7 @@ struct LiveJob {
     io_read_mbps: f64,
     io_write_mbps: f64,
     process_count: usize,
+    last_sent_sig: String,
     tx: Sender<ServerMsg>,
 }
 
@@ -166,8 +167,99 @@ impl Coordinator {
         sessions.len()
     }
 
+    fn is_job_cpu_busy(&self, j: &LiveJob) -> bool {
+        if j.state != JobState::Running {
+            return false;
+        }
+        let fresh = j
+            .started_at
+            .map(|t| t.elapsed() < Duration::from_secs(3))
+            .unwrap_or(true);
+        j.cpu_pct >= 5.0 || fresh
+    }
+
+    fn is_job_io_busy(&self, j: &LiveJob) -> bool {
+        if j.state != JobState::Running {
+            return false;
+        }
+        let fresh = j
+            .started_at
+            .map(|t| t.elapsed() < Duration::from_secs(3))
+            .unwrap_or(true);
+        (j.io_read_mbps + j.io_write_mbps) >= 1.5 || fresh
+    }
+
+    fn busy_running_jobs_count(&self) -> usize {
+        self.jobs
+            .values()
+            .filter(|j| j.mode == ExecMode::Heavy && (self.is_job_cpu_busy(j) || self.is_job_io_busy(j)))
+            .count()
+    }
+
+    fn busy_session_count(&self) -> usize {
+        let mut sessions = HashSet::new();
+        for j in self.jobs.values() {
+            if self.is_job_cpu_busy(j) || self.is_job_io_busy(j) {
+                sessions.insert(j.session_id.as_str());
+            }
+        }
+        sessions.len()
+    }
+
+    fn effective_limits_for_job(&self, _job_drive: &str) -> TierConfig {
+        let mut lim = self.active_limits();
+        if self.is_paused() || !self.config.share_speed_budget {
+            return lim;
+        }
+        let busy_cpu = self
+            .jobs
+            .values()
+            .filter(|j| self.is_job_cpu_busy(j))
+            .count()
+            .max(1);
+        if busy_cpu > 1 {
+            let shared_cpu = ((lim.cpu_cap_pct as usize + busy_cpu - 1) / busy_cpu)
+                .clamp(10, lim.cpu_cap_pct as usize) as u32;
+            lim.cpu_cap_pct = shared_cpu;
+        }
+        for (drv, dlim) in lim.drive_io_limits.iter_mut() {
+            if dlim.enabled && dlim.max_mbps > 0 {
+                let busy_drv = self
+                    .jobs
+                    .values()
+                    .filter(|j| j.drive.eq_ignore_ascii_case(drv) && self.is_job_io_busy(j))
+                    .count()
+                    .max(1);
+                if busy_drv > 1 {
+                    let shared_mbps = ((dlim.max_mbps as usize + busy_drv - 1) / busy_drv)
+                        .max(2) as u64;
+                    dlim.max_mbps = shared_mbps;
+                }
+            }
+        }
+        lim
+    }
+
+    fn limit_signature(&self, tier: TierLevel, paused: bool, lim: &TierConfig) -> String {
+        let mut s = format!(
+            "{:?}:{}:{}:{}:{:?}:{:?}:{:?}:{}",
+            tier,
+            paused,
+            lim.cpu_cap_pct,
+            lim.reserve_threads,
+            lim.cpu_priority,
+            lim.io_priority,
+            lim.memory_priority,
+            lim.job_ram_cap_mb
+        );
+        for (drv, d) in &lim.drive_io_limits {
+            s.push_str(&format!("|{}:{}:{}:{}", drv, d.enabled as u8, d.max_mbps, d.max_iops));
+        }
+        s
+    }
+
     fn can_run_heavy(&self, job: &LiveJob) -> Result<(), String> {
-        if self.is_paused() {
+        if self.is_paused() || !self.config.queue_enabled {
             return Ok(());
         }
         let running_global = self.running_heavy_count();
@@ -250,10 +342,11 @@ impl Coordinator {
             io_read_mbps: 0.0,
             io_write_mbps: 0.0,
             process_count: 0,
+            last_sent_sig: String::new(),
             tx,
         };
 
-        let immediate = mode == ExecMode::Daemon || self.is_paused();
+        let immediate = !self.config.queue_enabled || mode == ExecMode::Daemon || self.is_paused();
         self.jobs.insert(job_id.clone(), job);
 
         if immediate {
@@ -284,21 +377,32 @@ impl Coordinator {
         self.queue_order.retain(|id| id != job_id);
         let tier = self.active_tier;
         let paused = self.is_paused();
-        let limits = self.active_limits();
         let cpus = self.logical_cpus;
 
         let mut granted_session = None;
         let mut msg_log = None;
+        let job_drive = self
+            .jobs
+            .get(job_id)
+            .map(|j| j.drive.clone())
+            .unwrap_or_else(|| "C".to_string());
+        // Mark Running first so effective_limits_for_job includes this job in busy counts!
         if let Some(job) = self.jobs.get_mut(job_id) {
             job.state = JobState::Running;
             job.started_at = Some(Instant::now());
             job.wait_reason.clear();
+        }
+        let limits = self.effective_limits_for_job(&job_drive);
+        let sig = self.limit_signature(tier, paused, &limits);
+        if let Some(job) = self.jobs.get_mut(job_id) {
+            job.last_sent_sig = sig;
             granted_session = Some(job.session_id.clone());
             msg_log = Some(format!(
-                "Chạy [{}] ổ {}: ({:?}) — {}",
+                "Chạy [{}] ổ {}: ({:?}, CPU≤{}%) — {}",
                 short_session(&job.session_id),
                 job.drive,
                 job.mode,
+                limits.cpu_cap_pct,
                 truncate_str(&job.cmd_preview, 64)
             ));
             let _ = job.tx.send(ServerMsg::Grant {
@@ -314,6 +418,8 @@ impl Coordinator {
         if let Some(m) = msg_log {
             self.push_event("info", m);
         }
+        // Rebalance already-running sibling jobs so total CPU/Disk stays capped smoothly
+        self.broadcast_limits_if_changed();
     }
 
     fn try_dispatch_queue(&mut self) {
@@ -396,6 +502,7 @@ impl Coordinator {
             );
             self.try_dispatch_queue();
             self.recompute_tier_and_broadcast(0);
+            self.broadcast_limits_if_changed();
         }
     }
 
@@ -435,8 +542,8 @@ impl Coordinator {
 
     fn evaluate_auto_tier(&self, busy_unwrapped_workers: usize) -> (TierLevel, String) {
         let p = &self.config.pressure;
-        let active_jobs = self.running_heavy_count() + self.queue_order.len();
-        let active_sessions = self.active_session_count();
+        let active_jobs = self.busy_running_jobs_count() + self.queue_order.len();
+        let active_sessions = self.busy_session_count();
         let effective_load_jobs = active_jobs.max(busy_unwrapped_workers);
         let worker_io = self.system_stats.worker_io_read_mbps + self.system_stats.worker_io_write_mbps;
 
@@ -554,20 +661,60 @@ impl Coordinator {
                 ),
             );
             self.broadcast_limits();
+        } else {
+            self.broadcast_limits_if_changed();
         }
         changed
     }
 
-    fn broadcast_limits(&self) {
-        let msg = ServerMsg::UpdateLimits {
-            tier: self.active_tier,
-            paused: self.is_paused(),
-            limits: self.active_limits(),
-            logical_cpus: self.logical_cpus,
-        };
-        for job in self.jobs.values() {
-            if job.state == JobState::Running {
-                let _ = job.tx.send(msg.clone());
+    fn broadcast_limits(&mut self) {
+        let tier = self.active_tier;
+        let paused = self.is_paused();
+        let cpus = self.logical_cpus;
+        let job_ids: Vec<(String, String)> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.state == JobState::Running)
+            .map(|(id, j)| (id.clone(), j.drive.clone()))
+            .collect();
+        for (id, drv) in job_ids {
+            let limits = self.effective_limits_for_job(&drv);
+            let sig = self.limit_signature(tier, paused, &limits);
+            if let Some(job) = self.jobs.get_mut(&id) {
+                job.last_sent_sig = sig;
+                let _ = job.tx.send(ServerMsg::UpdateLimits {
+                    tier,
+                    paused,
+                    limits,
+                    logical_cpus: cpus,
+                });
+            }
+        }
+    }
+
+    fn broadcast_limits_if_changed(&mut self) {
+        let tier = self.active_tier;
+        let paused = self.is_paused();
+        let cpus = self.logical_cpus;
+        let job_ids: Vec<(String, String)> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.state == JobState::Running)
+            .map(|(id, j)| (id.clone(), j.drive.clone()))
+            .collect();
+        for (id, drv) in job_ids {
+            let limits = self.effective_limits_for_job(&drv);
+            let sig = self.limit_signature(tier, paused, &limits);
+            if let Some(job) = self.jobs.get_mut(&id) {
+                if job.last_sent_sig != sig {
+                    job.last_sent_sig = sig;
+                    let _ = job.tx.send(ServerMsg::UpdateLimits {
+                        tier,
+                        paused,
+                        limits,
+                        logical_cpus: cpus,
+                    });
+                }
             }
         }
     }
@@ -679,17 +826,17 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
 }
 
 pub fn run_daemon(config_path: PathBuf) -> Result<(), String> {
-    let _singleton = SingleInstanceMutex::acquire("Local\\AgyGuardDaemonMutex_v1").map_err(|e| {
+    let config = Config::load_or_create(&config_path);
+    let http_port = config.http_port;
+    let ipc_port = config.ipc_port;
+    let mutex_name = format!("Local\\AgyGuardDaemonMutex_v1_{}", http_port);
+    let _singleton = SingleInstanceMutex::acquire(&mutex_name).map_err(|e| {
         if e == "already_running" {
             "agy-guard daemon đang chạy sẵn trên máy này.".to_string()
         } else {
             e
         }
     })?;
-
-    let config = Config::load_or_create(&config_path);
-    let http_port = config.http_port;
-    let ipc_port = config.ipc_port;
 
     let http_listener = TcpListener::bind(("127.0.0.1", http_port))
         .map_err(|e| format!("Không thể mở cổng HTTP 127.0.0.1:{}: {}", http_port, e))?;
@@ -1345,4 +1492,53 @@ fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_mode_runs_all_jobs_concurrently_and_shares_speed_budget() {
+        let cfg = Config::default();
+        assert!(!cfg.queue_enabled, "Queue should be disabled by default so all tasks run immediately");
+        assert!(cfg.share_speed_budget, "Speed budget sharing should be enabled by default");
+
+        let mut coord = Coordinator::new(cfg, PathBuf::from("test-config.json"));
+        let (tx1, _rx1) = mpsc::channel();
+        let (tx2, _rx2) = mpsc::channel();
+        let (tx3, _rx3) = mpsc::channel();
+
+        coord.register_job("j1".into(), "s1".into(), "D".into(), ExecMode::Heavy, "cmd1".into(), 1, tx1);
+        coord.register_job("j2".into(), "s2".into(), "D".into(), ExecMode::Heavy, "cmd2".into(), 2, tx2);
+        coord.register_job("j3".into(), "s3".into(), "D".into(), ExecMode::Heavy, "cmd3".into(), 3, tx3);
+
+        // All 3 jobs on D: run immediately with zero queued!
+        assert_eq!(coord.running_heavy_count(), 3);
+        assert_eq!(coord.queue_order.len(), 0);
+        assert_eq!(coord.active_tier, TierLevel::Strict);
+
+        // Speed budget (Strict: 45% CPU, 12 MB/s D:) is split fairly across the 3 busy jobs -> 15% CPU, 4 MB/s D:
+        let lim = coord.effective_limits_for_job("D");
+        assert_eq!(lim.cpu_cap_pct, 15);
+        assert_eq!(lim.drive_io_limits.get("D").unwrap().max_mbps, 4);
+
+        // If 2 jobs are idle sleepers (>3s old, 0% CPU, 0 IO), only the 1 busy job gets full speed!
+        let old = Instant::now() - Duration::from_secs(10);
+        for id in ["j2", "j3"] {
+            if let Some(j) = coord.jobs.get_mut(id) {
+                j.started_at = Some(old);
+                j.cpu_pct = 0.0;
+                j.io_read_mbps = 0.0;
+                j.io_write_mbps = 0.0;
+            }
+        }
+        assert_eq!(coord.busy_running_jobs_count(), 1);
+        let lim_solo_busy = coord.effective_limits_for_job("D");
+        assert_eq!(lim_solo_busy.cpu_cap_pct, coord.active_limits().cpu_cap_pct);
+        assert_eq!(
+            lim_solo_busy.drive_io_limits.get("D").unwrap().max_mbps,
+            coord.active_limits().drive_io_limits.get("D").unwrap().max_mbps
+        );
+    }
 }

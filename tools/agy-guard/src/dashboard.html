@@ -212,8 +212,8 @@
   <div id="tab-live" class="section active">
     <div class="card" style="margin-bottom:14px">
       <div class="panel-head">
-        <h2>Hàng đợi &amp; Lệnh đang điều phối qua Hook</h2>
-        <span style="color:var(--muted);font-size:11.5px">Tự động xếp hàng công bằng giữa các phiên và khóa theo ổ đĩa</span>
+        <h2>Tác vụ đang chạy song song &amp; Giới hạn tốc độ (Hook)</h2>
+        <span style="color:var(--muted);font-size:11.5px">Mặc định mọi tác vụ cùng chạy ngay lập tức, tự chia đều tốc độ CPU / Đĩa (có thể bật Xếp hàng ở tab Cấu hình)</span>
       </div>
       <table>
         <thead>
@@ -265,12 +265,14 @@
       </div>
       <div class="cfg-grid">
         <div>
-          <h3 style="margin:4px 0 8px;font-size:12.5px;color:#93c5fd">Hàng đợi đồng thời</h3>
-          <div class="field"><label>Tối đa lệnh nặng toàn máy</label><input id="c-max-global" type="number" min="1" max="16"></div>
-          <div class="field"><label>Tối đa lệnh nặng / 1 phiên</label><input id="c-max-sess" type="number" min="1" max="8"></div>
-          <div class="field"><label>Tối đa cùng lúc ổ D: (HDD)</label><input id="c-drv-d" type="number" min="1" max="8"></div>
-          <div class="field"><label>Tối đa cùng lúc ổ E: (SSD)</label><input id="c-drv-e" type="number" min="1" max="8"></div>
-          <div class="field"><label>Tối đa cùng lúc ổ C: (SSD)</label><input id="c-drv-c" type="number" min="1" max="8"></div>
+          <h3 style="margin:4px 0 8px;font-size:12.5px;color:#93c5fd">Chạy song song &amp; Xếp hàng</h3>
+          <div class="field"><label>Xếp hàng chặn lệnh (Queue)</label><select id="c-queue-en"><option value="false">Tắt (Cùng chạy)</option><option value="true">Bật (Giới hạn slot)</option></select></div>
+          <div class="field"><label>Tự chia đều tốc độ CPU/Đĩa</label><select id="c-share-en"><option value="true">Bật (Khuyên dùng)</option><option value="false">Tắt</option></select></div>
+          <div class="field"><label>Slot toàn máy (khi bật Queue)</label><input id="c-max-global" type="number" min="1" max="16"></div>
+          <div class="field"><label>Slot / 1 phiên (khi bật Queue)</label><input id="c-max-sess" type="number" min="1" max="8"></div>
+          <div class="field"><label>Slot ổ D: (HDD)</label><input id="c-drv-d" type="number" min="1" max="8"></div>
+          <div class="field"><label>Slot ổ E: (SSD)</label><input id="c-drv-e" type="number" min="1" max="8"></div>
+          <div class="field"><label>Slot ổ C: (SSD)</label><input id="c-drv-c" type="number" min="1" max="8"></div>
         </div>
         <div>
           <h3 style="margin:4px 0 8px;font-size:12.5px;color:#fbbf24">Ngưỡng tự kích hoạt (Auto)</h3>
@@ -412,11 +414,13 @@ function renderTierEditor(key, title, color) {
 
 async function loadConfig() {
   currentCfg = await (await fetch('/api/config')).json();
+  document.getElementById('c-queue-en').value = String(Boolean(currentCfg.queue_enabled));
+  document.getElementById('c-share-en').value = String(currentCfg.share_speed_budget !== false);
   document.getElementById('c-max-global').value = currentCfg.max_concurrent_global;
   document.getElementById('c-max-sess').value = currentCfg.max_concurrent_per_session;
-  document.getElementById('c-drv-d').value = currentCfg.per_drive_concurrency.D ?? 1;
-  document.getElementById('c-drv-e').value = currentCfg.per_drive_concurrency.E ?? 1;
-  document.getElementById('c-drv-c').value = currentCfg.per_drive_concurrency.C ?? 2;
+  document.getElementById('c-drv-d').value = currentCfg.per_drive_concurrency.D ?? 2;
+  document.getElementById('c-drv-e').value = currentCfg.per_drive_concurrency.E ?? 2;
+  document.getElementById('c-drv-c').value = currentCfg.per_drive_concurrency.C ?? 4;
   document.getElementById('c-p-bj').value = currentCfg.pressure.balanced_jobs_gte;
   document.getElementById('c-p-sj').value = currentCfg.pressure.strict_jobs_gte;
   document.getElementById('c-p-bc').value = currentCfg.pressure.balanced_cpu_pct;
@@ -435,6 +439,8 @@ async function loadConfig() {
 
 async function saveConfig() {
   if (!currentCfg) return;
+  currentCfg.queue_enabled = document.getElementById('c-queue-en').value === 'true';
+  currentCfg.share_speed_budget = document.getElementById('c-share-en').value === 'true';
   currentCfg.max_concurrent_global = +document.getElementById('c-max-global').value;
   currentCfg.max_concurrent_per_session = +document.getElementById('c-max-sess').value;
   currentCfg.per_drive_concurrency.D = +document.getElementById('c-drv-d').value;

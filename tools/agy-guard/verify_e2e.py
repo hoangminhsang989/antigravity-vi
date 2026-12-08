@@ -45,9 +45,8 @@ def main():
         "ipc_port": TEST_IPC,
         "mode": "auto",
         "poll_interval_ms": 500,
-        "max_concurrent_global": 2,
-        "max_concurrent_per_session": 1,
-        "per_drive_concurrency": {"C": 2, "D": 1, "E": 1},
+        "queue_enabled": False,
+        "share_speed_budget": True,
         "pressure": {"relax_cooldown_sec": 2},
     }
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -113,7 +112,7 @@ def main():
         assert "--max-old-space-size=" in stdout_utf8, f"NODE_OPTIONS missing: {stdout_utf8!r}"
         print(f"[PASS] Hook heavy rewrite + PS5.1 UTF-8 + env injection: {stdout_utf8}")
 
-        # TEST 2: Per-drive HDD lock (D: max=1) + Fair Multi-Session Queue + Auto Escalation -> STRICT
+        # TEST 2: Parallel Speed-Limit-Only Mode (queue_enabled=false) -> ALL 3 jobs on D: run simultaneously (queued=0!) + Auto STRICT escalation
         procs = []
         for idx, sess in enumerate(["sess-AAA", "sess-BBB", "sess-CCC"]):
             p = subprocess.Popen(
@@ -129,25 +128,25 @@ def main():
                 stderr=subprocess.PIPE,
             )
             procs.append(p)
-            time.sleep(0.18)
+            time.sleep(0.15)
 
         time.sleep(0.9)
         snap = http_get("/api/status")
         print(
-            f"[CHECK] 3 jobs on D: -> running={snap['running_heavy']}, queued={snap['queued_jobs']}, "
+            f"[CHECK] 3 parallel jobs on D: -> running={snap['running_heavy']}, queued={snap['queued_jobs']}, "
             f"tier={snap['active_tier']} ({snap['tier_reason']})"
         )
-        assert snap["running_heavy"] == 1, f"Expected D: HDD lock to limit running=1, got {snap['running_heavy']}"
-        assert snap["queued_jobs"] == 2, f"Expected 2 queued on D:, got {snap['queued_jobs']}"
+        assert snap["running_heavy"] == 3, f"Expected all 3 jobs running concurrently (no blocking queue!), got {snap['running_heavy']}"
+        assert snap["queued_jobs"] == 0, f"Expected 0 queued jobs, got {snap['queued_jobs']}"
         assert snap["active_tier"] == "strict", f"Expected auto escalation to strict with 3 active jobs, got {snap['active_tier']}"
 
         for idx, p in enumerate(procs):
             out, err = p.communicate(timeout=20)
             assert p.returncode == 0, f"Job {idx} failed rc={p.returncode}: {err.decode('utf-8','replace')}"
             assert f"DONE_{idx}" in out.decode("utf-8", "replace")
-        print("[PASS] Per-drive HDD D: concurrency=1 + multi-session queue + auto STRICT escalation verified!")
+        print("[PASS] Parallel mode (running=3, queued=0) + auto STRICT escalation verified!")
 
-        # TEST 3: Real Kernel CPU Hard Cap enforcement in STRICT mode (35% cap vs 6-process multi-core CPU burn!)
+        # TEST 3: Real Kernel CPU Hard Cap enforcement in STRICT mode (45% cap vs 6-process multi-core CPU burn!)
         http_post("/api/mode", {"mode": "strict"})
         spinner_code = (
             "import subprocess, sys, time\n"
@@ -176,13 +175,15 @@ def main():
             print(f"[DBG] rc={p_spin.returncode} out={out_s!r} err={err_s!r}")
         assert p_spin.returncode == 0
         max_cpu = max(cpu_readings) if cpu_readings else 0.0
-        print(f"[PASS] CPU Hard Cap (35% target in STRICT vs 6-proc burn ~50%+): samples={cpu_readings} (max={max_cpu:.1f}%)")
-        assert 15.0 <= max_cpu <= 42.0, f"Unexpected CPU reading (expected ~35% clamped): {cpu_readings}"
+        print(f"[PASS] CPU Hard Cap (45% target in STRICT vs 6-proc burn): samples={cpu_readings} (max={max_cpu:.1f}%)")
+        assert 20.0 <= max_cpu <= 54.0, f"Unexpected CPU reading (expected ~45% clamped): {cpu_readings}"
 
         # TEST 4: Real Kernel Disk Write Bandwidth Throttling in STRICT mode
         d_io_file = IO_TEST_FILE
         io_drive = d_io_file.drive.rstrip(":").upper() or IO_DRIVE
-        cap_mbps = 8.0 if io_drive == "D" else (15.0 if io_drive == "E" else 30.0)
+        cap_mbps = 12.0 if io_drive == "D" else (25.0 if io_drive == "E" else 50.0)
+        # Write > 3 seconds worth of cap_mbps so sustained write exceeds iorate.sys 1s burst token bucket
+        write_mb = int(max(36, cap_mbps * 3.5))
         io_code = (
             f"import ctypes, os, time\n"
             f"k32 = ctypes.WinDLL('kernel32', use_last_error=True)\n"
@@ -191,12 +192,12 @@ def main():
             f"buf = ctypes.create_string_buffer(1024 * 1024)\n"
             f"written = ctypes.c_ulong(0)\n"
             f"t0 = time.perf_counter()\n"
-            f"for _ in range(36):\n"
+            f"for _ in range({write_mb}):\n"
             f"  k32.WriteFile(ctypes.c_void_p(h), buf, 1024*1024, ctypes.byref(written), None)\n"
             f"dt = time.perf_counter() - t0\n"
             f"k32.CloseHandle(ctypes.c_void_p(h))\n"
             f"os.remove(r'{d_io_file}')\n"
-            f"print(f'DISK_MBPS={{36.0/dt:.2f}} DT={{dt:.2f}}')\n"
+            f"print(f'DISK_MBPS={{{write_mb}.0/dt:.2f}} DT={{dt:.2f}}')\n"
         )
         r_io = subprocess.run(
             [str(EXE), "exec", "--session", "sess-io", "--drive", io_drive, "--mode", "heavy", "--cmd", f"python -c \"{io_code}\""],
@@ -208,8 +209,8 @@ def main():
         io_line = r_io.stdout.strip()
         assert r_io.returncode == 0 and "DISK_MBPS=" in io_line, f"IO test failed: {io_line} {r_io.stderr}"
         mbps = float(io_line.split("DISK_MBPS=")[1].split()[0])
-        print(f"[PASS] Kernel Disk I/O Rate Control on {io_drive}: ({cap_mbps:.0f} MB/s STRICT cap): {io_line}")
-        assert mbps <= cap_mbps * 1.55, f"Expected {io_drive}: bandwidth clamped near {cap_mbps:.0f} MB/s, got {mbps:.2f} MB/s"
+        print(f"[PASS] Kernel Disk I/O Rate Control on {io_drive}: ({cap_mbps:.0f} MB/s STRICT cap, {write_mb}MB write): {io_line}")
+        assert mbps <= cap_mbps * 1.6, f"Expected {io_drive}: bandwidth clamped near {cap_mbps:.0f} MB/s, got {mbps:.2f} MB/s"
 
         # TEST 5: Live Kill via API terminates grandchild & frees slot immediately!
         http_post("/api/mode", {"mode": "auto"})
