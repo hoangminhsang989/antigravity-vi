@@ -196,16 +196,6 @@ impl Coordinator {
             .count()
     }
 
-    fn busy_session_count(&self) -> usize {
-        let mut sessions = HashSet::new();
-        for j in self.jobs.values() {
-            if self.is_job_cpu_busy(j) || self.is_job_io_busy(j) {
-                sessions.insert(j.session_id.as_str());
-            }
-        }
-        sessions.len()
-    }
-
     fn effective_limits_for_job(&self, _job_drive: &str) -> TierConfig {
         let mut lim = self.active_limits();
         if self.is_paused() || !self.config.share_speed_budget {
@@ -218,8 +208,9 @@ impl Coordinator {
             .count()
             .max(1);
         if busy_cpu > 1 {
+            // Keep a healthy 25% minimum floor per job so no compiler/script gets starved to 10-12%
             let shared_cpu = ((lim.cpu_cap_pct as usize + busy_cpu - 1) / busy_cpu)
-                .clamp(10, lim.cpu_cap_pct as usize) as u32;
+                .clamp(25, lim.cpu_cap_pct as usize) as u32;
             lim.cpu_cap_pct = shared_cpu;
         }
         for (drv, dlim) in lim.drive_io_limits.iter_mut() {
@@ -232,7 +223,7 @@ impl Coordinator {
                     .max(1);
                 if busy_drv > 1 {
                     let shared_mbps = ((dlim.max_mbps as usize + busy_drv - 1) / busy_drv)
-                        .max(2) as u64;
+                        .max(8) as u64;
                     dlim.max_mbps = shared_mbps;
                 }
             }
@@ -543,11 +534,10 @@ impl Coordinator {
     fn evaluate_auto_tier(&self, busy_unwrapped_workers: usize) -> (TierLevel, String) {
         let p = &self.config.pressure;
         let active_jobs = self.busy_running_jobs_count() + self.queue_order.len();
-        let active_sessions = self.busy_session_count();
         let effective_load_jobs = active_jobs.max(busy_unwrapped_workers);
         let worker_io = self.system_stats.worker_io_read_mbps + self.system_stats.worker_io_write_mbps;
 
-        // Check Strict triggers first
+        // Check Strict triggers first (real resource saturation only)
         if effective_load_jobs >= p.strict_jobs_gte {
             return (
                 TierLevel::Strict,
@@ -580,12 +570,6 @@ impl Coordinator {
                 format!("{} tác vụ nặng cùng lúc", effective_load_jobs),
             );
         }
-        if active_sessions >= 2 {
-            return (
-                TierLevel::Balanced,
-                format!("{} phiên làm việc song song", active_sessions),
-            );
-        }
         if self.system_stats.cpu_pct >= p.balanced_cpu_pct {
             return (
                 TierLevel::Balanced,
@@ -605,7 +589,7 @@ impl Coordinator {
             );
         }
 
-        (TierLevel::Solo, "Tải nhẹ / 1 phiên".to_string())
+        (TierLevel::Solo, "Tài nguyên thoáng — chạy tốc độ cao".to_string())
     }
 
     fn recompute_tier_and_broadcast(&mut self, busy_unwrapped_workers: usize) -> bool {
@@ -1514,18 +1498,27 @@ mod tests {
         coord.register_job("j3".into(), "s3".into(), "D".into(), ExecMode::Heavy, "cmd3".into(), 3, tx3);
 
         // All 3 jobs on D: run immediately with zero queued!
+        // With sane pressure thresholds (balanced_jobs_gte=4), 3 light-CPU jobs stay in Solo (fast!)
         assert_eq!(coord.running_heavy_count(), 3);
         assert_eq!(coord.queue_order.len(), 0);
-        assert_eq!(coord.active_tier, TierLevel::Strict);
+        assert_eq!(coord.active_tier, TierLevel::Solo);
 
-        // Speed budget (Strict: 45% CPU, 12 MB/s D:) is split fairly across the 3 busy jobs -> 15% CPU, 4 MB/s D:
+        // Speed budget (Solo: 92% CPU, 90 MB/s D:) is split fairly across the 3 busy jobs -> 31% CPU (>=25% floor), 30 MB/s D:
         let lim = coord.effective_limits_for_job("D");
-        assert_eq!(lim.cpu_cap_pct, 15);
-        assert_eq!(lim.drive_io_limits.get("D").unwrap().max_mbps, 4);
+        assert_eq!(lim.cpu_cap_pct, 31);
+        assert_eq!(lim.drive_io_limits.get("D").unwrap().max_mbps, 30);
 
-        // If 2 jobs are idle sleepers (>3s old, 0% CPU, 0 IO), only the 1 busy job gets full speed!
+        // Adding a 4th busy job escalates smoothly to Balanced (80% CPU -> 25% floor per job)
+        let (tx4, _rx4) = mpsc::channel();
+        coord.register_job("j4".into(), "s4".into(), "D".into(), ExecMode::Heavy, "cmd4".into(), 4, tx4);
+        assert_eq!(coord.active_tier, TierLevel::Balanced);
+        let lim4 = coord.effective_limits_for_job("D");
+        assert_eq!(lim4.cpu_cap_pct, 25);
+        assert_eq!(lim4.drive_io_limits.get("D").unwrap().max_mbps, 12);
+
+        // If 3 jobs are idle sleepers (>3s old, 0% CPU, 0 IO), only the 1 busy job gets full speed!
         let old = Instant::now() - Duration::from_secs(10);
-        for id in ["j2", "j3"] {
+        for id in ["j2", "j3", "j4"] {
             if let Some(j) = coord.jobs.get_mut(id) {
                 j.started_at = Some(old);
                 j.cpu_pct = 0.0;

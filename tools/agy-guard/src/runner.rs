@@ -1,5 +1,5 @@
 use crate::base64;
-use crate::config::{Config, TierConfig, TierLevel};
+use crate::config::{Config, TierConfig};
 use crate::protocol::{ClientMsg, ExecMode, ServerMsg};
 use crate::win32::{
     govern_pid_soft, logical_cpu_count, sample_process, set_process_io_priority,
@@ -198,9 +198,10 @@ pub fn run_guarded_exec(config_path: &Path, args: ExecArgs) -> i32 {
                                 // Safe dynamic RAM cap: never cut below active commit + 512 MB mid-run
                                 let safe_ram_cap = limits.job_ram_cap_mb.max(cur_mb + 512);
                                 job_c.apply_tier(&limits, cpus.max(1), paused, Some(safe_ram_cap));
-                                let trim_now = !paused && tier == TierLevel::Strict;
+                                // NEVER force EmptyWorkingSet on actively running jobs (causes massive HDD page faults even when RAM is 50% free!)
+                                // RAM trimming is handled selectively by watchdog_loop only when system RAM >= ram_trim_threshold_pct on idle procs.
                                 for pid in job_c.pids() {
-                                    let _ = govern_pid_soft(pid, &limits, cpus.max(1), paused, trim_now);
+                                    let _ = govern_pid_soft(pid, &limits, cpus.max(1), paused, false);
                                 }
                                 *policy_c.lock().unwrap() = (tier, paused, limits);
                             }

@@ -146,6 +146,46 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: false,
+                max_mbps: 300,
+                max_iops: 0,
+            },
+        );
+        drives.insert(
+            "E".to_string(),
+            DriveIoLimit {
+                enabled: false,
+                max_mbps: 200,
+                max_iops: 0,
+            },
+        );
+        drives.insert(
+            "D".to_string(),
+            DriveIoLimit {
+                enabled: true,
+                max_mbps: 90,
+                max_iops: 0,
+            },
+        );
+        Self {
+            cpu_cap_pct: 92,
+            reserve_threads: 1,
+            cpu_priority: CpuPriority::Normal,
+            io_priority: IoPriority::Normal,
+            memory_priority: MemoryPriority::Normal,
+            job_ram_cap_mb: 8192,
+            pool_ram_cap_mb: 20480,
+            env_max_threads: 6,
+            node_max_old_space_mb: 4096,
+            drive_io_limits: drives,
+        }
+    }
+
+    pub fn balanced_default() -> Self {
+        let mut drives = BTreeMap::new();
+        drives.insert(
+            "C".to_string(),
+            DriveIoLimit {
+                enabled: false,
                 max_mbps: 250,
                 max_iops: 0,
             },
@@ -162,60 +202,20 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 50,
-                max_iops: 0,
-            },
-        );
-        Self {
-            cpu_cap_pct: 85,
-            reserve_threads: 2,
-            cpu_priority: CpuPriority::BelowNormal,
-            io_priority: IoPriority::Normal,
-            memory_priority: MemoryPriority::BelowNormal,
-            job_ram_cap_mb: 6144,
-            pool_ram_cap_mb: 14336,
-            env_max_threads: 4,
-            node_max_old_space_mb: 3072,
-            drive_io_limits: drives,
-        }
-    }
-
-    pub fn balanced_default() -> Self {
-        let mut drives = BTreeMap::new();
-        drives.insert(
-            "C".to_string(),
-            DriveIoLimit {
-                enabled: true,
-                max_mbps: 100,
-                max_iops: 0,
-            },
-        );
-        drives.insert(
-            "E".to_string(),
-            DriveIoLimit {
-                enabled: true,
                 max_mbps: 45,
                 max_iops: 0,
             },
         );
-        drives.insert(
-            "D".to_string(),
-            DriveIoLimit {
-                enabled: true,
-                max_mbps: 22,
-                max_iops: 0,
-            },
-        );
         Self {
-            cpu_cap_pct: 60,
-            reserve_threads: 3,
+            cpu_cap_pct: 80,
+            reserve_threads: 2,
             cpu_priority: CpuPriority::BelowNormal,
-            io_priority: IoPriority::Low,
-            memory_priority: MemoryPriority::Low,
-            job_ram_cap_mb: 4096,
-            pool_ram_cap_mb: 10240,
-            env_max_threads: 2,
-            node_max_old_space_mb: 2048,
+            io_priority: IoPriority::Normal,
+            memory_priority: MemoryPriority::Normal,
+            job_ram_cap_mb: 6144,
+            pool_ram_cap_mb: 18432,
+            env_max_threads: 4,
+            node_max_old_space_mb: 3072,
             drive_io_limits: drives,
         }
     }
@@ -226,7 +226,7 @@ impl TierConfig {
             "C".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 50,
+                max_mbps: 180,
                 max_iops: 0,
             },
         );
@@ -234,7 +234,7 @@ impl TierConfig {
             "E".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 25,
+                max_mbps: 60,
                 max_iops: 0,
             },
         );
@@ -242,20 +242,20 @@ impl TierConfig {
             "D".to_string(),
             DriveIoLimit {
                 enabled: true,
-                max_mbps: 12,
+                max_mbps: 25,
                 max_iops: 0,
             },
         );
         Self {
-            cpu_cap_pct: 45,
-            reserve_threads: 4,
-            cpu_priority: CpuPriority::Idle,
-            io_priority: IoPriority::VeryLow,
-            memory_priority: MemoryPriority::VeryLow,
-            job_ram_cap_mb: 2560,
-            pool_ram_cap_mb: 8192,
+            cpu_cap_pct: 70,
+            reserve_threads: 2,
+            cpu_priority: CpuPriority::BelowNormal,
+            io_priority: IoPriority::Low,
+            memory_priority: MemoryPriority::BelowNormal,
+            job_ram_cap_mb: 4096,
+            pool_ram_cap_mb: 14336,
             env_max_threads: 2,
-            node_max_old_space_mb: 1536,
+            node_max_old_space_mb: 2048,
             drive_io_limits: drives,
         }
     }
@@ -280,17 +280,17 @@ pub struct PressureConfig {
 impl Default for PressureConfig {
     fn default() -> Self {
         Self {
-            balanced_jobs_gte: 2,
-            strict_jobs_gte: 3,
-            balanced_cpu_pct: 60.0,
-            strict_cpu_pct: 80.0,
-            balanced_ram_pct: 72.0,
-            strict_ram_pct: 82.0,
-            balanced_worker_io_mbps: 35.0,
-            strict_worker_io_mbps: 70.0,
-            relax_cooldown_sec: 6,
-            ram_trim_threshold_pct: 78.0,
-            ram_trim_min_process_mb: 180,
+            balanced_jobs_gte: 4,
+            strict_jobs_gte: 8,
+            balanced_cpu_pct: 72.0,
+            strict_cpu_pct: 88.0,
+            balanced_ram_pct: 78.0,
+            strict_ram_pct: 88.0,
+            balanced_worker_io_mbps: 50.0,
+            strict_worker_io_mbps: 100.0,
+            relax_cooldown_sec: 4,
+            ram_trim_threshold_pct: 85.0,
+            ram_trim_min_process_mb: 256,
         }
     }
 }

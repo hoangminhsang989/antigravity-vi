@@ -12,10 +12,10 @@ Công cụ viết bằng Rust (~1.1 MB, chạy nền ~4.5 MB RAM) giúp giảm t
    - Fail-open: nếu daemon tắt hoặc ở chế độ `Paused`, mọi lệnh đi thẳng không ảnh hưởng Antigravity.
 
 2. **Giới hạn tài nguyên cấp nhân Windows (Job Object + OS Watchdog)**
-   - Tự động chuyển 3 tầng theo tải thực tế (**Solo → Balanced → Strict**) và áp dụng **tức thì** lên cả các lệnh đang chạy song song lẫn toàn bộ tiến trình con dưới `language_server.exe` (không bao giờ bóp `Antigravity.exe` UI, `explorer.exe`, `dwm.exe`):
-     - **CPU**: `JobObjectCpuRateControlInformation` (Hard Cap 85% / 60% / 45%, tự chia đều giữa các job đang bận) + **CPU Affinity** (chừa 2 / 3 / 4 luồng sạch cho Windows) + **CPU Priority** (`BelowNormal` / `Idle`).
-     - **Đọc/Ghi đĩa**: `SetIoRateControlInformationJobObject` theo từng ổ đĩa (`\Device\HarddiskVolumeX`) — cắt và chia đều băng thông đọc/ghi trực tiếp (ổ `D:` 50 / 22 / 12 MB/s; ổ `E:` 120 / 45 / 25 MB/s; ổ `C:` ∞ / 100 / 50 MB/s) + hạ **I/O Priority** (`Low` / `VeryLow`).
-     - **RAM**: Trần commit RAM per-job (`6 GB / 4 GB / 2.5 GB`), hạ **Memory Priority** (`Low` / `VeryLow`) để ưu tiên giữ RAM cho ứng dụng của bạn, và tự dọn Working Set khi RAM máy ≥ 78%.
+   - Tự động chuyển 3 tầng theo tải thực tế (**Solo → Balanced → Strict**, chỉ siết khi CPU ≥ 72%/88% hoặc RAM ≥ 78%/88% hoặc ≥ 4/8 tác vụ ăn tải nặng cùng lúc) và áp dụng **tức thì** lên cả các lệnh đang chạy song song lẫn toàn bộ tiến trình con dưới `language_server.exe` (không bao giờ bóp `Antigravity.exe` UI, `explorer.exe`, `dwm.exe`):
+     - **CPU**: `JobObjectCpuRateControlInformation` (Hard Cap 92% / 80% / 70%, tự chia đều giữa các job đang bận với sàn tối thiểu 25%/job) + **CPU Affinity** (chừa 1 / 2 / 2 luồng sạch cho Windows) + **CPU Priority** (`Normal` / `BelowNormal`, không hạ xuống `Idle` gây bỏ đói).
+     - **Đọc/Ghi đĩa**: `SetIoRateControlInformationJobObject` theo từng ổ đĩa (`\Device\HarddiskVolumeX`) — cắt và chia đều băng thông đọc/ghi trực tiếp (ổ `D:` 90 / 45 / 25 MB/s; ổ `E:` ∞ / 120 / 60 MB/s; ổ `C:` ∞ / ∞ / 180 MB/s) + **I/O Priority** (`Normal` / `Low`).
+     - **RAM**: Trần commit RAM per-job (`8 GB / 6 GB / 4 GB`), giữ `Memory Priority` ở mức `Normal / BelowNormal` để tận dụng RAM trống (không bao giờ xóa Working Set của tiến trình đang chạy), chỉ tự dọn Working Set cho tiến trình đang ngủ khi RAM máy ≥ 85%.
 
 ## Cài đặt & Cách dùng nhanh
 
