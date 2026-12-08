@@ -3,11 +3,15 @@
 *.tmp
 *.vi-tmp
 *.bak
+*.bak-*
 .DS_Store
 Thumbs.db
+__pycache__/
 node_modules/
 plugin_data/
 native-components/
 relaunch-*.json
 update-*.json
 settings.json
+tools/agy-guard/target/
+tools/agy-guard/config.json

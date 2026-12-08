@@ -26,7 +26,14 @@ Bộ **Việt hóa giao diện & nâng cấp toàn diện Antigravity Desktop** 
 5. **Quản lý Đa tài khoản & Non-TUN App Proxy:**
    - Chuyển đổi nhiều tài khoản an toàn qua **OS Credential Vault** (Windows Credential Manager), xem trước quota 5h/tuần từng tài khoản và tự động gợi ý chuyển khi cạn hạn mức.
    - Cấu hình **HTTP / HTTPS / SOCKS5 / SOCKS5h Proxy** riêng cho Antigravity và Language Server, tự áp dụng ngay từ lúc khởi động `app.asar` hoặc khởi chạy lại không cần cờ debug.
-6. **Tự động giữ patch sau cập nhật Antigravity:**
+6. **Chống treo (`Not Responding`), hiển thị dung lượng phiên & Nén SQLite `.db` online:**
+   - **Tối ưu tiến trình Electron MAIN & Renderer** (`lib/database.mjs`, `lib/session-parser.mjs`, `lib/native-host.mjs`, `lib/native-i18n.js`): đọc đuôi SQLite `O(log N)` thay cho `COUNT(*)`, đọc `transcript.jsonl` tăng dần theo offset byte, thu gọn payload IPC (`slimStatePayload`), và gom đợt `MutationObserver` giảm tải CPU giao diện.
+   - **Hiển thị dung lượng dữ liệu từng phiên** ngay trên thanh bên (màu theo ngưỡng cảnh báo) và thanh Composer, kèm bảng gợi ý dọn dung lượng + nút **Nén `.db` online tại chỗ** không cần tắt Antigravity và không cần mở chat mới (`scripts/compact-sessions.py` / `scripts/compact-sessions.ps1`).
+   - **Biểu tượng trạng thái đang chạy màu xanh lá** trên thanh bên để dễ phân biệt phiên đang hoạt động.
+7. **Bộ điều phối đa phiên & giới hạn tài nguyên Windows — `agy-guard` (`tools/agy-guard/`):**
+   - Viết bằng Rust (~1.1 MB, chạy nền ~4.5 MB RAM), phối hợp 2 lớp: hàng đợi `PreToolUse` công bằng (giới hạn lệnh nặng theo toàn máy / từng phiên / từng ổ đĩa) và **Windows Job Object + OS Watchdog** tự chuyển 3 tầng (**Solo → Balanced → Strict**) giới hạn CPU Hard Cap, CPU Affinity, Disk I/O MB/s theo từng ổ (`SetIoRateControlInformationJobObject`) và RAM commit.
+   - Kèm **Dashboard trực tiếp** tại `http://127.0.0.1:47890` và biểu tượng **System Tray** (`tray.pyw`).
+8. **Tự động giữ patch sau cập nhật Antigravity:**
    - Desktop shortcut **Việt hóa Antigravity** (`patch-now.cmd` + `vi-antigravity.ico`) và task `AntigravityViAutoPatch` giữ nguyên sau mỗi lần cập nhật ứng dụng.
 
 ## Yêu cầu
@@ -62,6 +69,29 @@ node .\unpatch-antigravity.mjs
 
 # Chạy toàn bộ bộ test
 node --test tests/*.test.mjs
+```
+
+## Công cụ tối ưu & bảo vệ tài nguyên đi kèm
+
+### 1. Nén `.db` phiên online (không cần tắt Antigravity)
+
+Giảm ~50–75% dung lượng các file `.db` bị phân mảnh ngay khi Antigravity đang mở (bảo toàn 100% lịch sử hội thoại):
+
+```powershell
+# Nén tất cả phiên >= 30 MB (có thể chạy thẳng hoặc bấm nút trên Composer)
+powershell -ExecutionPolicy Bypass -File .\scripts\compact-sessions.ps1 -DropFullTranscript
+
+# Hoặc tự đóng Antigravity, nén cả phiên đang ghi rồi mở lại
+powershell -ExecutionPolicy Bypass -File .\scripts\compact-sessions.ps1 -AutoRestart -DropFullTranscript
+```
+
+### 2. Bộ điều phối & giới hạn tài nguyên `agy-guard` (Rust)
+
+Xem chi tiết tại [`tools/agy-guard/README.md`](tools/agy-guard/README.md). Khởi tạo nhanh (yêu cầu Rust `cargo` và Python `pillow` + `pystray` nếu dùng khay hệ thống):
+
+```powershell
+# Build release, cài hook plugin Antigravity, bật daemon + khay hệ thống và tự khởi động cùng Windows
+powershell -ExecutionPolicy Bypass -File .\tools\agy-guard\start-guard.ps1 -Build -InstallPlugin -WithTray -InstallStartup
 ```
 
 ## Bản quyền & Ghi nhận

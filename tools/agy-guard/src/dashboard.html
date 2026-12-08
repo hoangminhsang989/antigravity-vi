@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>agy-guard — Điều phối tài nguyên Antigravity</title>
+<style>
+  :root {
+    --bg: #0c0f14;
+    --panel: #131822;
+    --panel-2: #19202e;
+    --border: #263042;
+    --text: #e6edf7;
+    --muted: #8a98b0;
+    --accent: #3b82f6;
+    --solo: #22c55e;
+    --balanced: #f59e0b;
+    --strict: #ef4444;
+    --paused: #64748b;
+    --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 18px 20px 40px; }
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; margin-bottom: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .tier-pill {
+    display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px;
+    border-radius: 999px; font-weight: 700; font-size: 12px; font-family: var(--mono);
+    border: 1px solid transparent; text-transform: uppercase;
+  }
+  .tier-solo { background: rgba(34,197,94,.14); color: #4ade80; border-color: rgba(34,197,94,.35); }
+  .tier-balanced { background: rgba(245,158,11,.14); color: #fbbf24; border-color: rgba(245,158,11,.35); }
+  .tier-strict { background: rgba(239,68,68,.16); color: #f87171; border-color: rgba(239,68,68,.4); }
+  .tier-paused { background: rgba(100,116,139,.18); color: #cbd5e1; border-color: rgba(100,116,139,.4); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+  .mode-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: .12s;
+  }
+  button:hover { border-color: #4b5c78; background: #222b3d; }
+  button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: #fca5a5; border-color: rgba(239,68,68,.4); }
+  button.danger:hover { background: rgba(239,68,68,.18); }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.primary:hover { background: #1d4ed8; }
+  button.sm { padding: 3px 8px; font-size: 11px; }
+
+  .grid-4 {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 960px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 15px;
+  }
+  .kpi-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  .kpi-val {
+    font-family: var(--mono); font-size: 22px; font-weight: 700; margin: 4px 0 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-sub { color: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+  .bar { height: 6px; background: #1f2736; border-radius: 4px; overflow: hidden; margin-top: 7px; }
+  .bar > span { display: block; height: 100%; background: var(--accent); transition: width .25s; }
+
+  .limits-strip {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;
+    padding: 10px 14px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; font-family: var(--mono); font-size: 12px; align-items: center;
+  }
+  .chip {
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 3px 9px; border-radius: 6px; color: #cbd5e1;
+  }
+  .chip b { color: #fff; }
+
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .section { display: none; }
+  .section.active { display: block; }
+
+  .two-col { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; }
+  @media (max-width: 1080px) { .two-col { grid-template-columns: 1fr; } }
+
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px; gap: 8px;
+  }
+  .panel-head h2 { margin: 0; font-size: 14px; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th {
+    text-align: left; color: var(--muted); font-weight: 600; font-size: 11px;
+    padding: 7px 8px; border-bottom: 1px solid var(--border); text-transform: uppercase;
+  }
+  td {
+    padding: 7px 8px; border-bottom: 1px solid rgba(38,48,66,.55);
+    font-family: var(--mono); vertical-align: middle;
+    font-variant-numeric: tabular-nums;
+  }
+  td.cmd { font-family: var(--mono); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    display: inline-block; padding: 2px 7px; border-radius: 4px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+  }
+  .b-run { background: rgba(34,197,94,.16); color: #4ade80; }
+  .b-q { background: rgba(245,158,11,.18); color: #fbbf24; }
+  .b-job { background: rgba(59,130,246,.16); color: #93c5fd; }
+  .b-drive { background: #1f2937; color: #e5e7eb; border: 1px solid #374151; }
+
+  .events { max-height: 290px; overflow-y: auto; font-family: var(--mono); font-size: 11.5px; }
+  .ev { padding: 5px 0; border-bottom: 1px dashed rgba(38,48,66,.6); display: flex; gap: 8px; }
+  .ev-t { color: var(--muted); flex-shrink: 0; }
+  .ev-warn { color: #fbbf24; }
+
+  .cfg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1040px) { .cfg-grid { grid-template-columns: 1fr; } }
+  .field { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 7px 0; }
+  .field label { color: #cbd5e1; font-size: 12px; }
+  .field input, .field select {
+    width: 115px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 5px; padding: 4px 7px;
+    font-family: var(--mono); font-size: 12px;
+  }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; background: #1e293b;
+    border: 1px solid #3b82f6; color: #fff; padding: 9px 14px; border-radius: 8px;
+    font-size: 12.5px; display: none; z-index: 99;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">
+      <div>
+        <h1>agy-guard <span id="ver" style="color:var(--muted);font-weight:500;font-size:12px"></span></h1>
+        <div class="sub" id="tier-reason">Đang kết nối daemon...</div>
+      </div>
+      <span id="tier-pill" class="tier-pill tier-solo"><span class="dot"></span><span id="tier-text">SOLO</span></span>
+    </div>
+    <div class="mode-bar">
+      <button data-mode="auto" onclick="setMode('auto')">Tự động (Auto)</button>
+      <button data-mode="solo" onclick="setMode('solo')">Solo</button>
+      <button data-mode="balanced" onclick="setMode('balanced')">Cân bằng</button>
+      <button data-mode="strict" onclick="setMode('strict')">Siết mạnh</button>
+      <button data-mode="paused" onclick="setMode('paused')">Tạm dừng</button>
+      <button onclick="trimRam()" title="Giải phóng Working Set RAM của các tiến trình nền">Dọn RAM nền</button>
+    </div>
+  </div>
+
+  <div class="grid-4">
+    <div class="card">
+      <div class="kpi-label">CPU Toàn máy / Tool</div>
+      <div class="kpi-val"><span id="sys-cpu">0%</span> <span style="font-size:13px;color:var(--muted)">/ <span id="w-cpu">0%</span></span></div>
+      <div class="kpi-sub" id="cpu-sub">12 luồng logic</div>
+      <div class="bar"><span id="bar-cpu" style="width:0%"></span></div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">RAM Toàn máy / Tool</div>
+      <div class="kpi-val"><span id="sys-ram">0 / 0 GB</span></div>
+      <div class="kpi-sub">Tool nền: <span id="w-ram">0 MB</span> · Trim: <span id="trim-cnt">0</span></div>
+      <div class="bar"><span id="bar-ram" style="width:0%"></span></div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Đọc / Ghi đĩa của Tool</div>
+      <div class="kpi-val"><span id="w-io">0.0 MB/s</span></div>
+      <div class="kpi-sub">Đọc: <span id="w-ior">0</span> · Ghi: <span id="w-iow">0</span> MB/s</div>
+      <div class="bar"><span id="bar-io" style="width:0%"></span></div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Phiên &amp; Hàng đợi lệnh</div>
+      <div class="kpi-val"><span id="jobs-run">0</span> chạy · <span id="jobs-q">0</span> chờ</div>
+      <div class="kpi-sub">Phiên: <span id="sess-cnt">0</span> · Tiến trình con: <span id="proc-cnt">0</span> · Xong: <span id="done-cnt">0</span></div>
+    </div>
+  </div>
+
+  <div class="limits-strip" id="limits-strip">
+    <span style="color:var(--muted)">HẠN MỨC ĐANG ÁP DỤNG:</span>
+    <span class="chip">CPU Cap: <b id="lim-cpu">-</b></span>
+    <span class="chip">Chừa cho Windows: <b id="lim-res">-</b></span>
+    <span class="chip">Priority: <b id="lim-prio">-</b></span>
+    <span class="chip">I/O Priority: <b id="lim-iop">-</b></span>
+    <span class="chip">Mem Priority: <b id="lim-memp">-</b></span>
+    <span class="chip">RAM/Job: <b id="lim-ram">-</b></span>
+    <span class="chip">Ổ D (HDD): <b id="lim-d">-</b></span>
+    <span class="chip">Ổ E (SSD): <b id="lim-e">-</b></span>
+    <span class="chip">Ổ C (SSD): <b id="lim-c">-</b></span>
+  </div>
+
+  <div class="tabs">
+    <button id="tab-live-btn" class="active" onclick="switchTab('live')">Giám sát trực tiếp</button>
+    <button id="tab-cfg-btn" onclick="switchTab('cfg')">Cấu hình hạn mức (Live)</button>
+  </div>
+
+  <div id="tab-live" class="section active">
+    <div class="card" style="margin-bottom:14px">
+      <div class="panel-head">
+        <h2>Hàng đợi &amp; Lệnh đang điều phối qua Hook</h2>
+        <span style="color:var(--muted);font-size:11.5px">Tự động xếp hàng công bằng giữa các phiên và khóa theo ổ đĩa</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Trạng thái</th><th>Phiên</th><th>Ổ</th><th>Lệnh</th>
+            <th>CPU</th><th>RAM</th><th>Đọc/Ghi</th><th>Thời gian</th><th>Thao tác</th>
+          </tr>
+        </thead>
+        <tbody id="jobs-body">
+          <tr><td colspan="9" style="color:var(--muted);text-align:center;padding:16px">Chưa có lệnh nặng nào đang chạy hoặc xếp hàng</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="panel-head">
+          <h2>Tiến trình con Antigravity đang được kiểm soát (OS Watchdog)</h2>
+          <span style="color:var(--muted);font-size:11.5px">Không bóp Antigravity UI / Explorer / DWM</span>
+        </div>
+        <div style="max-height:330px;overflow-y:auto">
+          <table>
+            <thead>
+              <tr><th>PID</th><th>Tên</th><th>CPU</th><th>RAM</th><th>I/O KB/s</th><th>Ưu tiên</th><th>Quản lý</th><th></th></tr>
+            </thead>
+            <tbody id="procs-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="panel-head">
+          <h2>Nhật ký điều phối</h2>
+          <span style="color:var(--muted);font-size:11.5px" id="uptime">Uptime: 0s</span>
+        </div>
+        <div class="events" id="events-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-cfg" class="section">
+    <div class="card" style="margin-bottom:12px">
+      <div class="panel-head">
+        <h2>Giới hạn hàng đợi &amp; Ngưỡng tự động chuyển tầng</h2>
+        <div style="display:flex;gap:8px">
+          <button onclick="loadConfig()">Tải lại</button>
+          <button class="primary" onclick="saveConfig()">Lưu &amp; Áp dụng ngay</button>
+        </div>
+      </div>
+      <div class="cfg-grid">
+        <div>
+          <h3 style="margin:4px 0 8px;font-size:12.5px;color:#93c5fd">Hàng đợi đồng thời</h3>
+          <div class="field"><label>Tối đa lệnh nặng toàn máy</label><input id="c-max-global" type="number" min="1" max="16"></div>
+          <div class="field"><label>Tối đa lệnh nặng / 1 phiên</label><input id="c-max-sess" type="number" min="1" max="8"></div>
+          <div class="field"><label>Tối đa cùng lúc ổ D: (HDD)</label><input id="c-drv-d" type="number" min="1" max="8"></div>
+          <div class="field"><label>Tối đa cùng lúc ổ E: (SSD)</label><input id="c-drv-e" type="number" min="1" max="8"></div>
+          <div class="field"><label>Tối đa cùng lúc ổ C: (SSD)</label><input id="c-drv-c" type="number" min="1" max="8"></div>
+        </div>
+        <div>
+          <h3 style="margin:4px 0 8px;font-size:12.5px;color:#fbbf24">Ngưỡng tự kích hoạt (Auto)</h3>
+          <div class="field"><label>Balanced khi số job ≥</label><input id="c-p-bj" type="number" min="1" max="10"></div>
+          <div class="field"><label>Strict khi số job ≥</label><input id="c-p-sj" type="number" min="2" max="16"></div>
+          <div class="field"><label>Balanced khi CPU ≥ (%)</label><input id="c-p-bc" type="number" min="20" max="95"></div>
+          <div class="field"><label>Strict khi CPU ≥ (%)</label><input id="c-p-sc" type="number" min="30" max="99"></div>
+          <div class="field"><label>Strict khi RAM ≥ (%)</label><input id="c-p-sr" type="number" min="40" max="98"></div>
+          <div class="field"><label>Tự dọn RAM khi ≥ (%)</label><input id="c-p-trim" type="number" min="50" max="95"></div>
+        </div>
+        <div>
+          <h3 style="margin:4px 0 8px;font-size:12.5px;color:#4ade80">Bật / tắt thành phần</h3>
+          <div class="field"><label>Bật PreToolUse Hook xếp hàng</label><select id="c-hook-en"><option value="true">Bật</option><option value="false">Tắt</option></select></div>
+          <div class="field"><label>Bật OS Watchdog toàn cục</label><select id="c-wd-en"><option value="true">Bật</option><option value="false">Tắt</option></select></div>
+          <div class="field"><label>Trễ hạ tầng cooldown (giây)</label><input id="c-p-cool" type="number" min="1" max="60"></div>
+          <div class="field"><label>Chu kỳ quét Watchdog (ms)</label><input id="c-poll" type="number" min="300" max="5000"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cfg-grid">
+      <div class="card" id="tier-box-solo"></div>
+      <div class="card" id="tier-box-balanced"></div>
+      <div class="card" id="tier-box-strict"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let currentCfg = null;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = 'none', 2600);
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function fmtDriveLim(lim) {
+  if (!lim || !lim.enabled) return 'Không giới hạn';
+  return `${lim.max_mbps}MB/s · ${lim.max_iops || '∞'} IOPS`;
+}
+
+function switchTab(name) {
+  document.getElementById('tab-live').classList.toggle('active', name === 'live');
+  document.getElementById('tab-cfg').classList.toggle('active', name === 'cfg');
+  document.getElementById('tab-live-btn').classList.toggle('active', name === 'live');
+  document.getElementById('tab-cfg-btn').classList.toggle('active', name === 'cfg');
+  if (name === 'cfg' && !currentCfg) loadConfig();
+}
+
+async function setMode(m) {
+  await fetch('/api/mode', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({mode: m}) });
+  toast('Đã chuyển chế độ → ' + m.toUpperCase());
+  poll();
+}
+
+async function killJob(id) {
+  await fetch('/api/jobs/kill', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({job_id: id}) });
+  toast('Đã gửi lệnh dừng ' + id);
+  poll();
+}
+
+async function boostJob(id) {
+  await fetch('/api/jobs/boost', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({job_id: id}) });
+  toast('Đã ưu tiên chạy ngay ' + id);
+  poll();
+}
+
+async function killProc(pid) {
+  if (!confirm('Kết thúc tiến trình PID ' + pid + '?')) return;
+  await fetch('/api/procs/kill', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({pid}) });
+  toast('Đã dừng PID ' + pid);
+  poll();
+}
+
+async function trimRam() {
+  const r = await (await fetch('/api/procs/trim', { method: 'POST' })).json();
+  toast(`Đã dọn Working Set RAM cho ${r.trimmed || 0} tiến trình`);
+  poll();
+}
+
+function renderTierEditor(key, title, color) {
+  const t = currentCfg.tiers[key];
+  const dC = t.drive_io_limits.C || {enabled:false,max_mbps:100,max_iops:0};
+  const dE = t.drive_io_limits.E || {enabled:true,max_mbps:40,max_iops:150};
+  const dD = t.drive_io_limits.D || {enabled:true,max_mbps:15,max_iops:50};
+  document.getElementById('tier-box-' + key).innerHTML = `
+    <h3 style="margin:0 0 10px;font-size:13.5px;color:${color}">Tầng ${title}</h3>
+    <div class="field"><label>Trần CPU cứng (%)</label><input id="t-${key}-cpu" type="number" min="10" max="100" value="${t.cpu_cap_pct}"></div>
+    <div class="field"><label>Số luồng chừa cho Windows</label><input id="t-${key}-res" type="number" min="0" max="11" value="${t.reserve_threads}"></div>
+    <div class="field"><label>CPU Priority</label><select id="t-${key}-cpr">
+      <option value="normal" ${t.cpu_priority==='normal'?'selected':''}>Normal</option>
+      <option value="below_normal" ${t.cpu_priority==='below_normal'?'selected':''}>BelowNormal</option>
+      <option value="idle" ${t.cpu_priority==='idle'?'selected':''}>Idle</option>
+    </select></div>
+    <div class="field"><label>Disk I/O Priority</label><select id="t-${key}-iop">
+      <option value="normal" ${t.io_priority==='normal'?'selected':''}>Normal</option>
+      <option value="low" ${t.io_priority==='low'?'selected':''}>Low</option>
+      <option value="very_low" ${t.io_priority==='very_low'?'selected':''}>VeryLow</option>
+    </select></div>
+    <div class="field"><label>Memory Priority</label><select id="t-${key}-memp">
+      <option value="normal" ${t.memory_priority==='normal'?'selected':''}>Normal</option>
+      <option value="below_normal" ${t.memory_priority==='below_normal'?'selected':''}>BelowNormal</option>
+      <option value="low" ${t.memory_priority==='low'?'selected':''}>Low</option>
+      <option value="very_low" ${t.memory_priority==='very_low'?'selected':''}>VeryLow</option>
+    </select></div>
+    <div class="field"><label>Trần RAM / 1 Job (MB)</label><input id="t-${key}-jram" type="number" min="512" max="32768" value="${t.job_ram_cap_mb}"></div>
+    <div class="field"><label>Env max threads (cargo/omp)</label><input id="t-${key}-envt" type="number" min="1" max="16" value="${t.env_max_threads}"></div>
+    <div class="field"><label>Node heap cap (MB)</label><input id="t-${key}-node" type="number" min="256" max="8192" value="${t.node_max_old_space_mb}"></div>
+    <hr style="border:0;border-top:1px solid var(--border);margin:9px 0">
+    <div class="field"><label>Ổ D (HDD) MB/s · IOPS</label>
+      <div style="display:flex;gap:4px">
+        <input id="t-${key}-d-mb" style="width:56px" type="number" value="${dD.max_mbps}">
+        <input id="t-${key}-d-io" style="width:55px" type="number" value="${dD.max_iops}">
+      </div>
+    </div>
+    <div class="field"><label>Ổ E (SSD) MB/s · IOPS</label>
+      <div style="display:flex;gap:4px">
+        <input id="t-${key}-e-mb" style="width:56px" type="number" value="${dE.max_mbps}">
+        <input id="t-${key}-e-io" style="width:55px" type="number" value="${dE.max_iops}">
+      </div>
+    </div>
+    <div class="field"><label>Ổ C (SSD) MB/s · IOPS</label>
+      <div style="display:flex;gap:4px">
+        <input id="t-${key}-c-mb" style="width:56px" type="number" value="${dC.max_mbps}">
+        <input id="t-${key}-c-io" style="width:55px" type="number" value="${dC.max_iops}">
+      </div>
+    </div>
+  `;
+}
+
+async function loadConfig() {
+  currentCfg = await (await fetch('/api/config')).json();
+  document.getElementById('c-max-global').value = currentCfg.max_concurrent_global;
+  document.getElementById('c-max-sess').value = currentCfg.max_concurrent_per_session;
+  document.getElementById('c-drv-d').value = currentCfg.per_drive_concurrency.D ?? 1;
+  document.getElementById('c-drv-e').value = currentCfg.per_drive_concurrency.E ?? 1;
+  document.getElementById('c-drv-c').value = currentCfg.per_drive_concurrency.C ?? 2;
+  document.getElementById('c-p-bj').value = currentCfg.pressure.balanced_jobs_gte;
+  document.getElementById('c-p-sj').value = currentCfg.pressure.strict_jobs_gte;
+  document.getElementById('c-p-bc').value = currentCfg.pressure.balanced_cpu_pct;
+  document.getElementById('c-p-sc').value = currentCfg.pressure.strict_cpu_pct;
+  document.getElementById('c-p-sr').value = currentCfg.pressure.strict_ram_pct;
+  document.getElementById('c-p-trim').value = currentCfg.pressure.ram_trim_threshold_pct;
+  document.getElementById('c-p-cool').value = currentCfg.pressure.relax_cooldown_sec;
+  document.getElementById('c-hook-en').value = String(currentCfg.hook_enabled);
+  document.getElementById('c-wd-en').value = String(currentCfg.watchdog_enabled);
+  document.getElementById('c-poll').value = currentCfg.poll_interval_ms;
+
+  renderTierEditor('solo', 'SOLO (1 việc nhẹ)', '#4ade80');
+  renderTierEditor('balanced', 'BALANCED (Đa phiên)', '#fbbf24');
+  renderTierEditor('strict', 'STRICT (Quá tải)', '#f87171');
+}
+
+async function saveConfig() {
+  if (!currentCfg) return;
+  currentCfg.max_concurrent_global = +document.getElementById('c-max-global').value;
+  currentCfg.max_concurrent_per_session = +document.getElementById('c-max-sess').value;
+  currentCfg.per_drive_concurrency.D = +document.getElementById('c-drv-d').value;
+  currentCfg.per_drive_concurrency.E = +document.getElementById('c-drv-e').value;
+  currentCfg.per_drive_concurrency.C = +document.getElementById('c-drv-c').value;
+  currentCfg.pressure.balanced_jobs_gte = +document.getElementById('c-p-bj').value;
+  currentCfg.pressure.strict_jobs_gte = +document.getElementById('c-p-sj').value;
+  currentCfg.pressure.balanced_cpu_pct = +document.getElementById('c-p-bc').value;
+  currentCfg.pressure.strict_cpu_pct = +document.getElementById('c-p-sc').value;
+  currentCfg.pressure.strict_ram_pct = +document.getElementById('c-p-sr').value;
+  currentCfg.pressure.ram_trim_threshold_pct = +document.getElementById('c-p-trim').value;
+  currentCfg.pressure.relax_cooldown_sec = +document.getElementById('c-p-cool').value;
+  currentCfg.hook_enabled = document.getElementById('c-hook-en').value === 'true';
+  currentCfg.watchdog_enabled = document.getElementById('c-wd-en').value === 'true';
+  currentCfg.poll_interval_ms = +document.getElementById('c-poll').value;
+
+  for (const key of ['solo', 'balanced', 'strict']) {
+    const t = currentCfg.tiers[key];
+    t.cpu_cap_pct = +document.getElementById(`t-${key}-cpu`).value;
+    t.reserve_threads = +document.getElementById(`t-${key}-res`).value;
+    t.cpu_priority = document.getElementById(`t-${key}-cpr`).value;
+    t.io_priority = document.getElementById(`t-${key}-iop`).value;
+    t.memory_priority = document.getElementById(`t-${key}-memp`).value;
+    t.job_ram_cap_mb = +document.getElementById(`t-${key}-jram`).value;
+    t.env_max_threads = +document.getElementById(`t-${key}-envt`).value;
+    t.node_max_old_space_mb = +document.getElementById(`t-${key}-node`).value;
+    const dMb = +document.getElementById(`t-${key}-d-mb`).value;
+    const dIo = +document.getElementById(`t-${key}-d-io`).value;
+    const eMb = +document.getElementById(`t-${key}-e-mb`).value;
+    const eIo = +document.getElementById(`t-${key}-e-io`).value;
+    const cMb = +document.getElementById(`t-${key}-c-mb`).value;
+    const cIo = +document.getElementById(`t-${key}-c-io`).value;
+    t.drive_io_limits.D = { enabled: dMb > 0 || dIo > 0, max_mbps: dMb, max_iops: dIo };
+    t.drive_io_limits.E = { enabled: eMb > 0 || eIo > 0, max_mbps: eMb, max_iops: eIo };
+    t.drive_io_limits.C = { enabled: cMb > 0 || cIo > 0, max_mbps: cMb, max_iops: cIo };
+  }
+
+  const res = await (await fetch('/api/config', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(currentCfg)
+  })).json();
+  if (res.ok) {
+    toast('Đã lưu & áp dụng hạn mức mới ngay lập tức!');
+    poll();
+  } else {
+    toast('Lỗi lưu cấu hình: ' + (res.error || 'unknown'));
+  }
+}
+
+async function poll() {
+  try {
+    const s = await (await fetch('/api/status')).json();
+    document.getElementById('ver').textContent = 'v' + s.version;
+    document.getElementById('tier-reason').textContent = s.tier_reason;
+    document.getElementById('uptime').textContent = 'Uptime: ' + s.uptime_sec + 's';
+
+    const pill = document.getElementById('tier-pill');
+    const tierClass = s.paused ? 'tier-paused' : ('tier-' + s.active_tier);
+    pill.className = 'tier-pill ' + tierClass;
+    document.getElementById('tier-text').textContent = s.paused ? 'PAUSED' : s.active_tier.toUpperCase();
+
+    document.querySelectorAll('.mode-bar button[data-mode]').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === s.mode);
+    });
+
+    document.getElementById('sys-cpu').textContent = s.system.cpu_pct.toFixed(1) + '%';
+    document.getElementById('w-cpu').textContent = s.system.worker_cpu_pct.toFixed(1) + '%';
+    document.getElementById('cpu-sub').textContent = `${s.system.logical_cpus} luồng · Antigravity GUI: ${s.system.antigravity_procs} proc`;
+    document.getElementById('bar-cpu').style.width = Math.min(100, s.system.cpu_pct) + '%';
+    document.getElementById('bar-cpu').style.background = s.system.cpu_pct > 80 ? '#ef4444' : (s.system.cpu_pct > 60 ? '#f59e0b' : '#3b82f6');
+
+    document.getElementById('sys-ram').textContent = `${s.system.ram_used_gb.toFixed(1)} / ${s.system.ram_total_gb.toFixed(1)} GB`;
+    document.getElementById('w-ram').textContent = s.system.worker_ram_mb.toFixed(0) + ' MB';
+    document.getElementById('trim-cnt').textContent = s.total_ram_trims;
+    document.getElementById('bar-ram').style.width = Math.min(100, s.system.ram_pct) + '%';
+    document.getElementById('bar-ram').style.background = s.system.ram_pct > 82 ? '#ef4444' : '#3b82f6';
+
+    const totalIo = s.system.worker_io_read_mbps + s.system.worker_io_write_mbps;
+    document.getElementById('w-io').textContent = totalIo.toFixed(2) + ' MB/s';
+    document.getElementById('w-ior').textContent = s.system.worker_io_read_mbps.toFixed(2);
+    document.getElementById('w-iow').textContent = s.system.worker_io_write_mbps.toFixed(2);
+    document.getElementById('bar-io').style.width = Math.min(100, totalIo * 1.2) + '%';
+
+    document.getElementById('jobs-run').textContent = s.running_heavy + s.running_daemons;
+    document.getElementById('jobs-q').textContent = s.queued_jobs;
+    document.getElementById('sess-cnt').textContent = s.active_sessions;
+    document.getElementById('proc-cnt').textContent = s.system.governed_procs;
+    document.getElementById('done-cnt').textContent = s.total_jobs_completed;
+
+    const L = s.active_limits;
+    document.getElementById('lim-cpu').textContent = s.paused ? 'Không giới hạn' : (L.cpu_cap_pct + '%');
+    document.getElementById('lim-res').textContent = s.paused ? '0' : `${L.reserve_threads}/${s.system.logical_cpus} luồng`;
+    document.getElementById('lim-prio').textContent = s.paused ? 'normal' : L.cpu_priority;
+    document.getElementById('lim-iop').textContent = s.paused ? 'normal' : L.io_priority;
+    document.getElementById('lim-memp').textContent = s.paused ? 'normal' : L.memory_priority;
+    document.getElementById('lim-ram').textContent = s.paused ? '∞' : (L.job_ram_cap_mb + ' MB');
+    document.getElementById('lim-d').textContent = s.paused ? '∞' : fmtDriveLim(L.drive_io_limits?.D);
+    document.getElementById('lim-e').textContent = s.paused ? '∞' : fmtDriveLim(L.drive_io_limits?.E);
+    document.getElementById('lim-c').textContent = s.paused ? '∞' : fmtDriveLim(L.drive_io_limits?.C);
+
+    const jb = document.getElementById('jobs-body');
+    if (!s.jobs.length) {
+      jb.innerHTML = '<tr><td colspan="9" style="color:var(--muted);text-align:center;padding:15px">Chưa có lệnh nặng nào đang chạy hoặc xếp hàng</td></tr>';
+    } else {
+      jb.innerHTML = s.jobs.map(j => `<tr>
+        <td>${j.state==='running'
+          ? '<span class="badge b-run">CHẠY</span>'
+          : `<span class="badge b-q">CHỜ #${j.queue_pos}</span>`}</td>
+        <td>${esc(j.session_id.slice(0,8))}</td>
+        <td><span class="badge b-drive">${esc(j.drive)}:</span></td>
+        <td class="cmd" title="${esc(j.cmd_preview)}">${esc(j.cmd_preview)}${j.wait_reason ? `<div style="color:#fbbf24;font-size:10.5px">${esc(j.wait_reason)}</div>` : ''}</td>
+        <td>${j.cpu_pct.toFixed(1)}%</td>
+        <td>${j.ram_mb.toFixed(0)} MB</td>
+        <td>${(j.io_read_mbps + j.io_write_mbps).toFixed(2)} MB/s</td>
+        <td>${j.state==='running' ? j.elapsed_sec + 's' : ('chờ ' + j.queued_sec + 's')}</td>
+        <td style="white-space:nowrap">
+          ${j.state==='queued' ? `<button class="sm" onclick="boostJob('${esc(j.job_id)}')">Chạy ngay</button> ` : ''}
+          <button class="sm danger" onclick="killJob('${esc(j.job_id)}')">Dừng</button>
+        </td>
+      </tr>`).join('');
+    }
+
+    const pb = document.getElementById('procs-body');
+    if (!s.processes.length) {
+      pb.innerHTML = '<tr><td colspan="8" style="color:var(--muted);text-align:center;padding:14px">Chưa phát hiện tiến trình con dưới language_server.exe</td></tr>';
+    } else {
+      pb.innerHTML = s.processes.map(p => `<tr>
+        <td>${p.pid}</td>
+        <td>${esc(p.name)}</td>
+        <td>${p.cpu_pct.toFixed(1)}%</td>
+        <td>${p.ram_mb.toFixed(0)} MB</td>
+        <td>${Math.round(p.io_read_kbps + p.io_write_kbps)}</td>
+        <td>${esc(p.priority)}</td>
+        <td>${p.wrapped_by_exec ? '<span class="badge b-run">Job Hook</span>' : (p.in_pool_job ? '<span class="badge b-job">Watchdog Job</span>' : '<span class="badge">Soft</span>')}</td>
+        <td><button class="sm danger" onclick="killProc(${p.pid})">Kill</button></td>
+      </tr>`).join('');
+    }
+
+    const ev = document.getElementById('events-list');
+    ev.innerHTML = s.recent_events.map(e => {
+      const d = new Date(e.ts_unix * 1000);
+      const ts = d.toTimeString().slice(0, 8);
+      return `<div class="ev"><span class="ev-t">${ts}</span><span class="${e.level==='warn'?'ev-warn':''}">${esc(e.message)}</span></div>`;
+    }).join('');
+  } catch (err) {
+    document.getElementById('tier-reason').textContent = 'Mất kết nối tới daemon agy-guard...';
+  }
+}
+
+poll();
+setInterval(poll, 1200);
+</script>
+</body>
+</html>
